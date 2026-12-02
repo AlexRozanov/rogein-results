@@ -129,6 +129,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import ru.rogein.chip.parse.checkSiteBaseUrl
 import ru.rogein.chip.parse.StationCheckMark
 import ru.rogein.chip.parse.StationCheckReport
 import ru.rogein.chip.parse.CP_CLEAR
@@ -4614,6 +4615,7 @@ fun PublishScreen(
     var livePublish by remember(settings.livePublishEnabled) {
         mutableStateOf(settings.livePublishEnabled)
     }
+    var confirmClearApi by remember { mutableStateOf(false) }
     fun draft(publish: Boolean = livePublish) = settings.copy(
         apiBaseUrl = api,
         publishToken = token,
@@ -4621,6 +4623,7 @@ fun PublishScreen(
         title = title,
         livePublishEnabled = publish,
     )
+    val apiCheck = checkSiteBaseUrl(api)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -4654,10 +4657,51 @@ fun PublishScreen(
             value = api,
             onValueChange = { api = it },
             singleLine = true,
+            isError = apiCheck.error != null,
             label = { Text("Адрес API") },
-            placeholder = { Text("https://malahit-sprint.ru") },
+            supportingText = {
+                val message = apiCheck.error
+                    ?: apiCheck.host?.let { "Сайт: $it" }
+                    ?: "http:// или https://, затем домен или IP"
+                Text(
+                    message,
+                    color = if (apiCheck.error != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        Muted
+                    },
+                )
+            },
+            trailingIcon = if (api.isNotEmpty()) {
+                {
+                    IconButton(onClick = { confirmClearApi = true }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Очистить адрес")
+                    }
+                }
+            } else {
+                null
+            },
             modifier = Modifier.fillMaxWidth(),
         )
+        if (confirmClearApi) {
+            AlertDialog(
+                onDismissRequest = { confirmClearApi = false },
+                title = { Text("Очистить адрес?") },
+                text = { Text("Адрес сайта будут стёрт.") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmClearApi = false
+                            api = ""
+                            onSave(draft())
+                        },
+                    ) { Text("Очистить") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmClearApi = false }) { Text("Отмена") }
+                },
+            )
+        }
         OutlinedTextField(
             value = token,
             onValueChange = { token = it },
@@ -4669,12 +4713,12 @@ fun PublishScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             OutlinedButton(
                 onClick = { onSave(draft()) },
-                enabled = !busy,
+                enabled = !busy && apiCheck.error == null,
                 modifier = Modifier.weight(1f),
             ) { Text("Сохранить") }
             OutlinedButton(
                 onClick = { onTest(api) },
-                enabled = !busy,
+                enabled = !busy && apiCheck.ok,
                 modifier = Modifier.weight(1f),
             ) { Text("Проверить") }
         }
@@ -4684,7 +4728,7 @@ fun PublishScreen(
                 onSave(draft())
                 onPickFromSite(api)
             },
-            enabled = !busy,
+            enabled = !busy && apiCheck.ok,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Взять с сайта") }
         OutlinedTextField(
@@ -4717,7 +4761,7 @@ fun PublishScreen(
         val canPublish = !showLivePublishToggle || livePublish
         Button(
             onClick = { onPublish(draft()) },
-            enabled = !busy && canPublish,
+            enabled = !busy && canPublish && apiCheck.ok,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Опубликовать") }
     }
