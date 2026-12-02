@@ -15,11 +15,12 @@ use crate::domain::{
     apply_field_course_upsert, apply_field_event_config, apply_field_exclusion_delete,
     apply_field_exclusion_upsert, apply_field_finish_reassign, apply_field_person_course,
     apply_field_person_delete, apply_field_person_upsert, apply_field_queue_drop,
-    apply_field_team_assign, apply_field_team_join, apply_field_team_leave,
-    assign_course_correction, copy_team_punches, delete_correction_entry, FieldApplyChange,
-    FieldChipReadInput, finish_id_for_logical, forget_field_correction, last_manual_correction_id,
-    load_field_cursors, lookup_field_correction, mark_did_not_finish, remove_cp_correction,
-    remember_field_correction, store_field_op, field_op_known,
+    apply_field_set_start_mark, apply_field_team_assign, apply_field_team_join,
+    apply_field_team_leave, assign_course_correction, copy_team_punches, delete_correction_entry,
+    FieldApplyChange, FieldChipReadInput, finish_id_for_logical, finish_id_for_logical_course,
+    forget_field_correction, last_manual_correction_id, load_field_cursors,
+    lookup_field_correction, mark_did_not_finish, remove_cp_correction, remember_field_correction,
+    store_field_op, field_op_known,
 };
 use crate::site_publish;
 
@@ -561,10 +562,19 @@ fn apply_one(conn: &mut Connection, op: &FieldOpEnvelope) -> Result<FieldApplyCh
             let logical_id = payload_i64(&op.payload, "logical_id").unwrap_or(0);
             let cp = payload_i64(&op.payload, "cp").unwrap_or(0);
             let time = payload_str(&op.payload, "time");
-            let Some(finish_id) = finish_id_for_logical(conn, logical_id)? else {
+            let course = payload_str(&op.payload, "course");
+            let Some(finish_id) = finish_id_for_logical_course(conn, logical_id, &course)? else {
                 return Ok(FieldApplyChange::Skipped);
             };
-            add_cp_correction(conn, &finish_id.to_string(), cp, &time)?;
+            let settings = domain::get_settings(conn)?;
+            let is_start_mark = settings.sport_kind == "orient"
+                && settings.start_cp == Some(cp)
+                && !time.trim().is_empty();
+            if is_start_mark {
+                apply_field_set_start_mark(conn, finish_id, &time)?;
+            } else {
+                add_cp_correction(conn, &finish_id.to_string(), cp, &time)?;
+            }
             if let Some(local) = last_manual_correction_id(conn)? {
                 remember_field_correction(conn, &correction_id, local)?;
             }
@@ -824,6 +834,9 @@ fn ingest_ops(conn: &mut Connection, ops: &[FieldOpEnvelope]) -> Result<IngestSt
             FieldApplyChange::Skipped => skipped += 1,
         }
     }
+    let (retried, retry_recalc) = retry_unmapped_correction_add_cp(conn)?;
+    applied += retried;
+    need_recalc = need_recalc || retry_recalc;
     if need_recalc {
         domain::recalculate(conn)?;
     }
@@ -832,6 +845,80 @@ fn ingest_ops(conn: &mut Connection, ops: &[FieldOpEnvelope]) -> Result<IngestSt
         applied,
         skipped,
     })
+}
+
+/// Re-apply `correction_add_cp` ops that were stored (cursor advanced) but never
+/// mapped — e.g. phone start marks rejected by the old add_cp path.
+fn retry_unmapped_correction_add_cp(
+    conn: &mut Connection,
+) -> Result<(i64, bool), String> {
+    let rows: Vec<(String, String, i64, String, i64, String, String)> = {
+        let mut stmt = conn
+            .prepare(
+                r#"
+                SELECT op_id, device_id, device_seq, op_type, clock_ms, actor, payload_json
+                FROM field_ops
+                WHERE op_type = 'correction_add_cp'
+                ORDER BY clock_ms, device_id, device_seq
+                "#,
+            )
+            .map_err(|e| format!("prepare unmapped correction scan: {e}"))?;
+        let mapped = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                ))
+            })
+            .map_err(|e| format!("query unmapped corrections: {e}"))?;
+        let mut out = Vec::new();
+        for row in mapped {
+            out.push(row.map_err(|e| format!("read unmapped correction: {e}"))?);
+        }
+        out
+    };
+    let mut applied = 0_i64;
+    let mut need_recalc = false;
+    for (op_id, device_id, device_seq, op_type, clock_ms, actor, payload_json) in rows {
+        let payload: Value = match serde_json::from_str(&payload_json) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let correction_id = payload_str(&payload, "correction_id");
+        if correction_id.is_empty() {
+            continue;
+        }
+        if lookup_field_correction(conn, &correction_id)?.is_some() {
+            continue;
+        }
+        let op = FieldOpEnvelope {
+            schema: FIELD_OP_SCHEMA,
+            op_id,
+            device_id,
+            device_seq,
+            event_slug: String::new(),
+            clock_ms,
+            actor,
+            op_type,
+            payload,
+        };
+        match apply_one(conn, &op) {
+            Ok(FieldApplyChange::Applied) => {
+                applied += 1;
+                need_recalc = true;
+            }
+            Ok(FieldApplyChange::Skipped) => {}
+            Err(err) => {
+                eprintln!("field op {} ({}) repair: {err}", op.op_id, op.op_type);
+            }
+        }
+    }
+    Ok((applied, need_recalc))
 }
 
 fn validate_hello(hello_body: &str, local_slug: &str, peer_label: &str) -> Result<(), String> {
@@ -1191,5 +1278,187 @@ mod tests {
         assert_eq!(pulled2, 1);
         assert_eq!(applied2, 0);
         assert_eq!(skipped2, 1);
+    }
+
+    #[test]
+    fn phone_start_add_cp_becomes_set_start_mark() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        domain::init_db(&conn).unwrap();
+        domain::ensure_schema_extras(&conn).unwrap();
+        domain::set_setting_value(&conn, "sport_kind", "orient").unwrap();
+        domain::set_setting_value(&conn, "competition_date", "2026-11-27").unwrap();
+        domain::set_setting_value(&conn, "start_cp", "241").unwrap();
+        domain::set_setting_value(&conn, "finish_cp", "240").unwrap();
+        domain::set_setting_value(&conn, "start_mode", "station").unwrap();
+        domain::set_setting_value(&conn, "control_minutes", "240").unwrap();
+        conn.execute("INSERT INTO courses(name) VALUES ('О457.3')", [])
+            .unwrap();
+        let course_id = conn.last_insert_rowid();
+        for (i, cp) in [71_i64, 72, 84, 240].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO course_controls(course_id, seq, cp_number) VALUES (?, ?, ?)",
+                rusqlite::params![course_id, (i as i64) + 1, *cp],
+            )
+            .unwrap();
+        }
+        domain::import_start_protocol_content(
+            &conn,
+            "номер;фио;формат;пол;дата\n6;Бабанина Мария;О457.3;;\n",
+            true,
+        )
+        .unwrap();
+        apply_field_chip_read(
+            &mut conn,
+            &FieldChipReadInput {
+                queue_id: "q-6".into(),
+                uid: "CHIP6".into(),
+                logical_id: Some(6),
+                punches: vec![(71, 71042), (72, 71313), (84, 74955), (240, 75050)],
+                course_hint: "О457.3".into(),
+                replace: false,
+                name: None,
+            },
+        )
+        .unwrap();
+        domain::recalculate(&mut conn).unwrap();
+        let finish_id = finish_id_for_logical_course(&conn, 6, "О457.3")
+            .unwrap()
+            .expect("finish");
+        let before_diag: String = conn
+            .query_row(
+                "SELECT diagnostics_json FROM results WHERE finish_participant_id = ?",
+                rusqlite::params![finish_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(
+            before_diag.contains("start_missing"),
+            "expected start_missing before correction: {before_diag}"
+        );
+
+        let body = r#"{
+          "ops": [{
+            "schema": 1,
+            "op_id": "start-6",
+            "device_id": "phone-1",
+            "device_seq": 574,
+            "event_slug": "demo",
+            "clock_ms": 2000,
+            "actor": "хост",
+            "type": "correction_add_cp",
+            "payload": {
+              "correction_id": "88a9093e-966f-4a79-af40-336dfeb35b05",
+              "logical_id": 6,
+              "course": "О457.3",
+              "cp": 241,
+              "time": "19:45:22"
+            }
+          }]
+        }"#;
+        let (pulled, applied, skipped) = ingest_ops_for_test(&mut conn, body).unwrap();
+        assert_eq!((pulled, applied, skipped), (1, 1, 0));
+
+        let ctype: String = conn
+            .query_row(
+                "SELECT correction_type FROM manual_corrections WHERE finish_participant_id = ?",
+                rusqlite::params![finish_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(ctype, "set_start_mark");
+        let payload: String = conn
+            .query_row(
+                "SELECT payload_json FROM manual_corrections WHERE finish_participant_id = ?",
+                rusqlite::params![finish_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(payload.contains("2026-11-27 19:45:22"), "{payload}");
+        assert!(
+            lookup_field_correction(&conn, "88a9093e-966f-4a79-af40-336dfeb35b05")
+                .unwrap()
+                .is_some()
+        );
+
+        let (status, after_diag): (String, String) = conn
+            .query_row(
+                "SELECT status, diagnostics_json FROM results WHERE finish_participant_id = ?",
+                rusqlite::params![finish_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_ne!(status, "Не стартовал", "still DNS after start mark: {after_diag}");
+        assert!(
+            !after_diag.contains("start_missing"),
+            "start_missing remains: {after_diag}"
+        );
+    }
+
+    #[test]
+    fn repairs_previously_skipped_phone_start_mark() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        domain::init_db(&conn).unwrap();
+        domain::ensure_schema_extras(&conn).unwrap();
+        domain::set_setting_value(&conn, "sport_kind", "orient").unwrap();
+        domain::set_setting_value(&conn, "competition_date", "2026-11-27").unwrap();
+        domain::set_setting_value(&conn, "start_cp", "241").unwrap();
+        domain::set_setting_value(&conn, "finish_cp", "240").unwrap();
+        domain::set_setting_value(&conn, "start_mode", "station").unwrap();
+        conn.execute("INSERT INTO courses(name) VALUES ('О457.3')", [])
+            .unwrap();
+        let course_id = conn.last_insert_rowid();
+        for (i, cp) in [71_i64, 240].iter().enumerate() {
+            conn.execute(
+                "INSERT INTO course_controls(course_id, seq, cp_number) VALUES (?, ?, ?)",
+                rusqlite::params![course_id, (i as i64) + 1, *cp],
+            )
+            .unwrap();
+        }
+        domain::import_start_protocol_content(
+            &conn,
+            "номер;фио;формат;пол;дата\n6;Test;О457.3;;\n",
+            true,
+        )
+        .unwrap();
+        apply_field_chip_read(
+            &mut conn,
+            &FieldChipReadInput {
+                queue_id: "q-repair".into(),
+                uid: "CHIP".into(),
+                logical_id: Some(6),
+                punches: vec![(71, 71042), (240, 75050)],
+                course_hint: "О457.3".into(),
+                replace: false,
+                name: None,
+            },
+        )
+        .unwrap();
+        // Simulate legacy skip: op stored, correction never mapped.
+        store_field_op(
+            &conn,
+            "start-legacy",
+            "phone-1",
+            10,
+            "correction_add_cp",
+            100,
+            "хост",
+            r#"{"correction_id":"cid-start","logical_id":6,"course":"О457.3","cp":241,"time":"19:45:22"}"#,
+        )
+        .unwrap();
+        assert!(lookup_field_correction(&conn, "cid-start").unwrap().is_none());
+
+        let (pulled, applied, skipped) = ingest_ops_for_test(&mut conn, r#"{"ops":[]}"#).unwrap();
+        assert_eq!(pulled, 0);
+        assert_eq!(skipped, 0);
+        assert_eq!(applied, 1);
+        assert!(lookup_field_correction(&conn, "cid-start").unwrap().is_some());
+        let ctype: String = conn
+            .query_row(
+                "SELECT correction_type FROM manual_corrections LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(ctype, "set_start_mark");
     }
 }

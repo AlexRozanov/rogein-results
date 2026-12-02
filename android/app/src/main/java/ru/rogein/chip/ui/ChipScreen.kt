@@ -637,13 +637,20 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
     finishNumberConflictPrompt?.let { prompt ->
         AlertDialog(
             onDismissRequest = viewModel::dismissFinishNumberConflict,
-            title = { Text("Два чипа с № ${prompt.logicalId}") },
+            title = { Text("Дубль финиша № ${prompt.logicalId}") },
             text = {
+                val chips = when {
+                    prompt.otherUid.isNotBlank() &&
+                        prompt.newUid.isNotBlank() &&
+                        !prompt.otherUid.equals(prompt.newUid, ignoreCase = true) ->
+                        "Чипы: ${prompt.otherUid} и ${prompt.newUid}.\n\n"
+                    else -> ""
+                }
                 Text(
-                    "Логический номер ${prompt.logicalId} уже есть в финише с другого чипа " +
-                        "(${prompt.otherUid.ifBlank { "UID неизвестен" }}). " +
-                        "Текущий чип (${prompt.newUid.ifBlank { "без UID" }}) тоже сохранён.\n\n" +
-                        "Оба результата помечены как конфликт. В протоколе смените номер у одного из них.",
+                    "У № ${prompt.logicalId} уже есть финиш на этой дистанции. " +
+                        "Оба результата сохранены и помечены как конфликт.\n\n" +
+                        chips +
+                        "В протоколе смените дистанцию (или номер) у одной записи либо удалите лишнюю.",
                 )
             },
             confirmButton = {
@@ -720,17 +727,22 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
         val courseLabel = prompt.courseName.ifBlank { "без дистанции" }
         AlertDialog(
             onDismissRequest = viewModel::cancelFinishReplace,
-            title = { Text("Перезаписать данные?") },
+            title = { Text("Финиш уже есть") },
             text = {
                 Text(
-                    "Данные с чипа $chipLabel уже загружены для дистанции $courseLabel.\nПерезаписать?",
+                    "Данные с чипа $chipLabel уже загружены для дистанции $courseLabel.\n\n" +
+                        "Перезаписать старый результат, сохранить оба как конфликт " +
+                        "(потом сменить дистанцию или удалить лишний) или отменить считку?",
                 )
             },
             confirmButton = {
-                TextButton(onClick = viewModel::confirmFinishReplace) { Text("Да") }
+                TextButton(onClick = viewModel::confirmFinishReplace) { Text("Перезаписать") }
             },
             dismissButton = {
-                TextButton(onClick = viewModel::cancelFinishReplace) { Text("Нет") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = viewModel::confirmFinishKeepBoth) { Text("Оба") }
+                    TextButton(onClick = viewModel::cancelFinishReplace) { Text("Отмена") }
+                }
             },
         )
     }

@@ -1,6 +1,7 @@
 package ru.rogein.chip.parse
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -237,6 +238,46 @@ class OrientScoringTest {
     }
 
     @Test
+    fun servicePunchRowsKeepsOutsideWindowAndDuplicates() {
+        val marks = listOf(
+            mark(50, 9, 50, seq = 0),
+            mark(241, 10, 0, seq = 1),
+            mark(31, 10, 5, seq = 2),
+            mark(31, 10, 6, seq = 3),
+            mark(32, 10, 10, seq = 4),
+            mark(240, 10, 20, seq = 5),
+            mark(99, 10, 30, seq = 6),
+        )
+        val rows = servicePunchRows(marks, listOf(31, 32), 241, 240)
+        assertEquals(7, rows.size)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7), rows.map { it.index })
+        assertEquals(ServicePunchFlag.OutsideWindow, rows[0].flag)
+        assertEquals(ServicePunchFlag.None, rows[1].flag)
+        assertEquals(ServicePunchFlag.None, rows[2].flag)
+        assertEquals(ServicePunchFlag.Extra, rows[3].flag)
+        assertEquals(ServicePunchFlag.None, rows[4].flag)
+        assertEquals(ServicePunchFlag.None, rows[5].flag)
+        assertEquals(ServicePunchFlag.OutsideWindow, rows[6].flag)
+        assertTrue(rows[0].discarded)
+        assertTrue(rows[3].discarded)
+        assertFalse(rows[2].discarded)
+    }
+
+    @Test
+    fun servicePunchRowsOrdersByChipSeqNotTime() {
+        // Time order would be 241→31→32→240, but chip cells are 32,241,31,240.
+        val marks = listOf(
+            OrientMark(32, 10 * 3600 + 10 * 60, seq = 0),
+            OrientMark(241, 10 * 3600, seq = 1),
+            OrientMark(31, 10 * 3600 + 5 * 60, seq = 2),
+            OrientMark(240, 10 * 3600 + 20 * 60, seq = 3),
+        )
+        val rows = servicePunchRows(marks, listOf(31, 32), 241, 240)
+        assertEquals(listOf(32, 241, 31, 240), rows.map { it.cp })
+        assertEquals(listOf(1, 2, 3, 4), rows.map { it.index })
+    }
+
+    @Test
     fun orientOrderRequiresSubsequenceNotJustPresence() {
         val course = listOf(241, 30, 35, 67, 78, 240)
         fun run(cps: List<Int>) = calculateOrientResult(
@@ -305,12 +346,13 @@ class OrientScoringTest {
             ),
             kinds(listOf(241, 30, 67, 35, 78, 240)),
         )
+        // Mid-course repeats of already-taken CPs are Extra (ignored by scoring/public print).
         assertEquals(
             listOf(
                 PunchKind.Start,
                 PunchKind.Ok,
                 PunchKind.Ok,
-                PunchKind.Ok,
+                PunchKind.Extra,
                 PunchKind.Ok,
                 PunchKind.Ok,
                 PunchKind.Finish,
@@ -323,8 +365,8 @@ class OrientScoringTest {
                 PunchKind.Ok,
                 PunchKind.Ok,
                 PunchKind.Ok,
-                PunchKind.Ok,
-                PunchKind.Ok,
+                PunchKind.Extra,
+                PunchKind.Extra,
                 PunchKind.Ok,
                 PunchKind.Finish,
             ),
@@ -507,6 +549,6 @@ class OrientScoringTest {
         assertEquals("D1 (копия 3)", uniqueCourseCopyName("D1", listOf("D1", "D1 (копия)", "D1 (копия 2)")))
     }
 
-    private fun mark(cp: Int, hour: Int, minute: Int) =
-        OrientMark(cp, hour * 3600 + minute * 60)
+    private fun mark(cp: Int, hour: Int, minute: Int, seq: Int = 0) =
+        OrientMark(cp, hour * 3600 + minute * 60, seq = seq)
 }

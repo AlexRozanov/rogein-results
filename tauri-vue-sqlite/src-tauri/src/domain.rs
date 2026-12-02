@@ -1520,20 +1520,19 @@ struct PhoneSnapshotPunch {
 }
 
 /// Чипы из снимка телефона. Очередь на телефоне не меняется.
-/// Повтор того же `id` пропускается. Тот же логический **и** физический чип
-/// на **той же дистанции** обновляет уже загруженный финиш (повторное считывание).
-/// Тот же чип на другой дистанции — отдельный финиш (ориентирование: две дистанции подряд).
-/// Один логический номер на двух физических чипах одной дистанции не сливается.
+/// Повтор того же `id` пропускается. Каждый новый `queue_id` — отдельный финиш
+/// (в т.ч. keep-both: тот же чип/номер на той же дистанции → две записи-конфликт).
+/// Перезапись на телефоне переиспользует тот же `id` и сюда снова не попадает.
+/// Тот же чип на другой дистанции — отдельный финиш.
 /// Полная замена финиша (CSV reset) сбрасывает эту память.
 pub fn import_phone_snapshot(conn: &mut Connection, body: &str) -> Result<PhoneImportSummary, String> {
     let snapshot: PhoneSnapshotFile = serde_json::from_str(body)
         .map_err(|e| format!("снимок очереди повреждён: {e}"))?;
     let known = load_phone_import_ids(conn)?;
-    let collapsed = collapse_phone_snapshot_items(snapshot.items);
     let mut seen = HashSet::new();
     let mut already_imported = 0_i64;
     let mut fresh = Vec::new();
-    for item in collapsed.items {
+    for item in snapshot.items {
         let id = item.id.trim().to_string();
         if id.is_empty() {
             return Err("в снимке чип без id".to_string());
@@ -1544,24 +1543,8 @@ pub fn import_phone_snapshot(conn: &mut Connection, body: &str) -> Result<PhoneI
         }
         fresh.push(PhoneSnapshotItem { id, ..item });
     }
-    let mut superseded_ids = Vec::new();
-    for id in collapsed.superseded_ids {
-        let id = id.trim().to_string();
-        if id.is_empty() || !seen.insert(id.clone()) {
-            continue;
-        }
-        if known.contains(&id) {
-            already_imported += 1;
-        } else {
-            superseded_ids.push(id);
-        }
-    }
 
     if fresh.is_empty() {
-        if superseded_ids.is_empty() {
-            return phone_import_summary(conn, 0, 0, already_imported, 0, 0);
-        }
-        remember_phone_import_ids(conn, &superseded_ids)?;
         return phone_import_summary(conn, 0, 0, already_imported, 0, 0);
     }
 
@@ -1604,13 +1587,9 @@ pub fn import_phone_snapshot(conn: &mut Connection, body: &str) -> Result<PhoneI
         .map_err(|e| format!("start transaction: {e}"))?;
     let mut planned = Vec::new();
     for row in prepared {
-        let existing = match row.logical_id {
-            Some(logical_id) if logical_id > 0 => {
-                find_phone_finish_ids(&tx, &row.uid, logical_id, &row.course_name)?
-            }
-            _ => Vec::new(),
-        };
-        planned.push((row, existing));
+        // Each fresh queue_id is its own finish — never merge by uid+bib+course
+        // (that would erase keep-both conflicts). Overwrites reuse the same queue_id.
+        planned.push((row, Vec::<i64>::new()));
     }
     let mut unmatched = 0_i64;
     let mut imported = 0_i64;
@@ -1710,11 +1689,6 @@ pub fn import_phone_snapshot(conn: &mut Connection, body: &str) -> Result<PhoneI
             seen_stmt
                 .execute(params![row.queue_id])
                 .map_err(|e| format!("remember phone chip {}: {e}", row.queue_id))?;
-        }
-        for queue_id in &superseded_ids {
-            seen_stmt
-                .execute(params![queue_id])
-                .map_err(|e| format!("remember replaced phone chip {queue_id}: {e}"))?;
         }
     }
     recalculate_tx(&tx)?;
@@ -1916,54 +1890,8 @@ fn phone_item_identity(
     })
 }
 
-struct CollapsedPhoneSnapshot {
-    items: Vec<PhoneSnapshotItem>,
-    superseded_ids: Vec<String>,
-}
-
-fn phone_chip_identity(
-    logical_id: Option<i64>,
-    uid: &str,
-    course_name: Option<&str>,
-) -> Option<(i64, String, String)> {
-    let logical_id = logical_id.filter(|id| *id > 0)?;
-    let uid = normalize_phone_uid(uid);
-    if uid.is_empty() {
-        None
-    } else {
-        Some((logical_id, uid, course_key(course_name.unwrap_or(""))))
-    }
-}
-
 fn normalize_phone_uid(raw: &str) -> String {
     raw.trim().to_ascii_uppercase()
-}
-
-fn collapse_phone_snapshot_items(items: Vec<PhoneSnapshotItem>) -> CollapsedPhoneSnapshot {
-    let mut last_idx = HashMap::new();
-    for (idx, item) in items.iter().enumerate() {
-        if let Some(key) = phone_chip_identity(item.logical_id, &item.uid, item.course_name.as_deref()) {
-            last_idx.insert(key, idx);
-        }
-    }
-    let mut out = Vec::new();
-    let mut superseded_ids = Vec::new();
-    for (idx, item) in items.into_iter().enumerate() {
-        if let Some(key) = phone_chip_identity(item.logical_id, &item.uid, item.course_name.as_deref()) {
-            if last_idx.get(&key) != Some(&idx) {
-                let id = item.id.trim().to_string();
-                if !id.is_empty() {
-                    superseded_ids.push(id);
-                }
-                continue;
-            }
-        }
-        out.push(item);
-    }
-    CollapsedPhoneSnapshot {
-        items: out,
-        superseded_ids,
-    }
 }
 
 fn find_phone_finish_ids(
@@ -1996,20 +1924,6 @@ fn find_phone_finish_ids(
         ids.push(row.map_err(|e| format!("read phone duplicate id: {e}"))?);
     }
     Ok(ids)
-}
-
-fn remember_phone_import_ids(conn: &Connection, ids: &[String]) -> Result<(), String> {
-    if ids.is_empty() {
-        return Ok(());
-    }
-    let mut stmt = conn
-        .prepare("INSERT OR IGNORE INTO phone_chip_imports(queue_id) VALUES(?)")
-        .map_err(|e| format!("prepare phone import insert: {e}"))?;
-    for id in ids {
-        stmt.execute(params![id])
-            .map_err(|e| format!("remember phone chip {id}: {e}"))?;
-    }
-    Ok(())
 }
 
 fn stamp_clock_times(start_date: NaiveDate, clocks: &[NaiveTime]) -> Vec<NaiveDateTime> {
@@ -2343,15 +2257,19 @@ pub fn apply_field_chip_read(
         return Ok(FieldApplyChange::Skipped);
     };
     let mapped = field_queue_finish_id(conn, queue_id)?;
+    // Update only when this queue_id is already mapped, or judge confirmed replace.
+    // Otherwise insert a new finish (keep-both / second phone read → conflict rows).
     let existing = if let Some(id) = mapped {
         vec![id]
-    } else {
+    } else if input.replace {
         match row.logical_id {
             Some(logical_id) if logical_id > 0 => {
                 find_phone_finish_ids(conn, &row.uid, logical_id, &row.course_name)?
             }
             _ => Vec::new(),
         }
+    } else {
+        Vec::new()
     };
     let tx = conn
         .transaction()
@@ -2499,10 +2417,29 @@ pub fn apply_field_finish_reassign(
 }
 
 pub fn finish_id_for_logical(conn: &Connection, logical_id: i64) -> Result<Option<i64>, String> {
+    finish_id_for_logical_course(conn, logical_id, "")
+}
+
+/// Prefer the finish whose effective course matches `course` (phone payload).
+/// Falls back to the earliest finish for the bib when course is empty or unmatched.
+pub fn finish_id_for_logical_course(
+    conn: &Connection,
+    logical_id: i64,
+    course: &str,
+) -> Result<Option<i64>, String> {
     if logical_id <= 0 {
         return Ok(None);
     }
     let finishes = finishes_for_bib(conn, logical_id)?;
+    let want = course_key(course.trim());
+    if !want.is_empty() {
+        for (id, _) in &finishes {
+            let effective = participant_effective_course(conn, *id)?.1;
+            if course_key(&effective) == want {
+                return Ok(Some(*id));
+            }
+        }
+    }
     Ok(finishes.first().map(|(id, _)| *id))
 }
 
@@ -5157,8 +5094,20 @@ fn apply_orient_exclusion_rules(
             finish_cp,
             random_order,
         );
+        // Only scored punches — repeats of already-taken CPs must not re-trigger exclusions.
+        let punches: Vec<i64> = window.iter().map(|m| m.cp_number).collect();
+        let scored = crate::course_order::scored_punch_indices(
+            &punches,
+            required,
+            random_order,
+            start_cp,
+            finish_cp,
+        );
         let mut pending: Option<NaiveDateTime> = None;
-        for m in window {
+        for (i, m) in window.iter().enumerate() {
+            if !scored.contains(&i) {
+                continue;
+            }
             if from_set.contains(&m.cp_number) {
                 pending = Some(m.mark_time);
             } else if to_set.contains(&m.cp_number) {
@@ -13102,42 +13051,33 @@ pub fn add_anomaly_day_shift_correction(conn: &Connection, participant_id: &str)
     Ok(())
 }
 
-pub fn set_start_mark_correction(
-    conn: &Connection,
-    participant_id: &str,
-    mark_time: String,
-) -> Result<(), String> {
-    let finish_id = parse_finish_participant_id(participant_id)?;
-    require_finish_participant(conn, finish_id)?;
+fn resolve_start_mark_time(conn: &Connection, mark_time: &str) -> Result<String, String> {
+    let raw = mark_time.trim();
+    if raw.is_empty() {
+        return Err("Некорректное время старта. Ожидается YYYY-MM-DD HH:MM:SS или ЧЧ:ММ:СС.".to_string());
+    }
+    if let Ok(parsed) = parse_time(raw) {
+        return Ok(parsed.format("%Y-%m-%d %H:%M:%S").to_string());
+    }
+    // Phone field sync sends HH:MM:SS; stamp with competition_date.
     let settings = get_settings(conn)?;
-    if settings.sport_kind != "orient" {
-        return Err("Правка стартовой отметки доступна только для заданного направления.".to_string());
+    let date = settings.competition_date.trim();
+    if date.is_empty() {
+        return Err("Не задана дата соревнования для стартовой отметки.".to_string());
     }
-    let Some(start_cp) = settings.start_cp else {
-        return Err("Не задана стартовая станция в настройках.".to_string());
-    };
-    let anomaly_exists: Option<i64> = conn
-        .query_row(
-            r#"
-            SELECT id
-            FROM participant_anomalies
-            WHERE finish_participant_id = ?
-              AND anomaly_type IN ('start_punch_missing', 'start_punch_after_finish')
-            LIMIT 1
-            "#,
-            params![finish_id],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(|e| format!("check start punch anomaly exists: {e}"))?;
-    if anomaly_exists.is_none() {
-        return Err(
-            "Для участника нет аномалии стартовой отметки. Запустите поиск аномалий.".to_string(),
-        );
-    }
-    let parsed = parse_time(mark_time.trim())
-        .map_err(|_| "Некорректное время старта. Ожидается YYYY-MM-DD HH:MM:SS.".to_string())?;
-    let mark_time = parsed.format("%Y-%m-%d %H:%M:%S").to_string();
+    let combined = format!("{date} {raw}");
+    let parsed = parse_time(&combined).map_err(|_| {
+        "Некорректное время старта. Ожидается YYYY-MM-DD HH:MM:SS или ЧЧ:ММ:СС.".to_string()
+    })?;
+    Ok(parsed.format("%Y-%m-%d %H:%M:%S").to_string())
+}
+
+fn upsert_set_start_mark(
+    conn: &Connection,
+    finish_id: i64,
+    start_cp: i64,
+    mark_time: &str,
+) -> Result<(), String> {
     let payload = json!({
         "cp_number": start_cp,
         "mark_time": mark_time
@@ -13174,6 +13114,62 @@ pub fn set_start_mark_correction(
         .map_err(|e| format!("insert set_start_mark correction: {e}"))?;
     }
     Ok(())
+}
+
+pub fn set_start_mark_correction(
+    conn: &Connection,
+    participant_id: &str,
+    mark_time: String,
+) -> Result<(), String> {
+    let finish_id = parse_finish_participant_id(participant_id)?;
+    require_finish_participant(conn, finish_id)?;
+    let settings = get_settings(conn)?;
+    if settings.sport_kind != "orient" {
+        return Err("Правка стартовой отметки доступна только для заданного направления.".to_string());
+    }
+    let Some(start_cp) = settings.start_cp else {
+        return Err("Не задана стартовая станция в настройках.".to_string());
+    };
+    let anomaly_exists: Option<i64> = conn
+        .query_row(
+            r#"
+            SELECT id
+            FROM participant_anomalies
+            WHERE finish_participant_id = ?
+              AND anomaly_type IN ('start_punch_missing', 'start_punch_after_finish')
+            LIMIT 1
+            "#,
+            params![finish_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("check start punch anomaly exists: {e}"))?;
+    if anomaly_exists.is_none() {
+        return Err(
+            "Для участника нет аномалии стартовой отметки. Запустите поиск аномалий.".to_string(),
+        );
+    }
+    let mark_time = resolve_start_mark_time(conn, &mark_time)?;
+    upsert_set_start_mark(conn, finish_id, start_cp, &mark_time)
+}
+
+/// Field-journal path: phone `correction_add_cp` for the configured start station.
+/// Does not require a prior anomaly scan (phones never create desktop anomalies).
+pub fn apply_field_set_start_mark(
+    conn: &Connection,
+    finish_id: i64,
+    mark_time: &str,
+) -> Result<(), String> {
+    require_finish_participant(conn, finish_id)?;
+    let settings = get_settings(conn)?;
+    if settings.sport_kind != "orient" {
+        return Err("Правка стартовой отметки доступна только для заданного направления.".to_string());
+    }
+    let Some(start_cp) = settings.start_cp else {
+        return Err("Не задана стартовая станция в настройках.".to_string());
+    };
+    let mark_time = resolve_start_mark_time(conn, mark_time)?;
+    upsert_set_start_mark(conn, finish_id, start_cp, &mark_time)
 }
 
 pub fn add_anomaly_day_shift_corrections_for_all(
@@ -14642,6 +14638,57 @@ mod tests {
     }
 
     #[test]
+    fn field_chip_read_keep_both_same_chip_inserts_second_finish() {
+        let mut conn = memory_db();
+        set_setting_value(&conn, "sport_kind", "orient").unwrap();
+        set_setting_value(&conn, "competition_date", "2026-08-02").unwrap();
+        set_setting_value(&conn, "start_mode", "station").unwrap();
+        set_setting_value(&conn, "start_cp", "241").unwrap();
+        import_start_protocol_content(
+            &conn,
+            "номер;фио;дистанция;пол;дата\n8;Иванов Иван;спринт;;\n",
+            true,
+        )
+        .unwrap();
+        let first = apply_field_chip_read(
+            &mut conn,
+            &FieldChipReadInput {
+                queue_id: "q-a".to_string(),
+                uid: "AA11".to_string(),
+                logical_id: Some(8),
+                punches: vec![(241, 10 * 3600), (240, 10 * 3600 + 600)],
+                course_hint: "спринт".to_string(),
+                replace: false,
+                name: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(first, FieldApplyChange::Applied);
+        let second = apply_field_chip_read(
+            &mut conn,
+            &FieldChipReadInput {
+                queue_id: "q-b".to_string(),
+                uid: "AA11".to_string(),
+                logical_id: Some(8),
+                punches: vec![(241, 11 * 3600), (240, 11 * 3600 + 600)],
+                course_hint: "спринт".to_string(),
+                replace: false,
+                name: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(second, FieldApplyChange::Applied);
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM participants WHERE CAST(TRIM(participant_id) AS INTEGER) = 8",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 2);
+    }
+
+    #[test]
     fn field_person_course_team_config_exclusion_apply() {
         let mut conn = memory_db();
         set_setting_value(&conn, "sport_kind", "orient").unwrap();
@@ -15190,7 +15237,7 @@ mod tests {
     }
 
     #[test]
-    fn phone_snapshot_updates_same_logical_and_physical() {
+    fn phone_snapshot_keeps_both_same_logical_and_physical() {
         let mut conn = memory_db();
         set_setting_value(&conn, "competition_date", "2026-08-02").unwrap();
         set_setting_value(&conn, "start_mode", "station").unwrap();
@@ -15227,20 +15274,12 @@ mod tests {
             }]
         }"#;
         let second_summary = import_phone_snapshot(&mut conn, second).unwrap();
-        assert_eq!(second_summary.imported, 0);
-        assert_eq!(second_summary.updated, 1);
+        assert_eq!(second_summary.imported, 1);
+        assert_eq!(second_summary.updated, 0);
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM participants", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(count, 1);
-        let cps: Vec<i64> = conn
-            .prepare("SELECT cp_number FROM marks_raw ORDER BY seq")
-            .unwrap()
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        assert_eq!(cps, vec![241, 32, 240]);
+        assert_eq!(count, 2);
     }
 
     #[test]
@@ -15263,7 +15302,7 @@ mod tests {
     }
 
     #[test]
-    fn phone_snapshot_collapses_same_chip_in_one_file() {
+    fn phone_snapshot_keeps_same_chip_keep_both_in_one_file() {
         let mut conn = memory_db();
         set_setting_value(&conn, "competition_date", "2026-08-02").unwrap();
         let body = r#"{
@@ -15273,20 +15312,12 @@ mod tests {
             ]
         }"#;
         let summary = import_phone_snapshot(&mut conn, body).unwrap();
-        assert_eq!(summary.imported, 1);
+        assert_eq!(summary.imported, 2);
         assert_eq!(summary.updated, 0);
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM participants", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(count, 1);
-        let cp: i64 = conn
-            .query_row(
-                "SELECT cp_number FROM marks_raw WHERE seq = 2",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(cp, 32);
+        assert_eq!(count, 2);
         let again = import_phone_snapshot(&mut conn, body).unwrap();
         assert_eq!(again.imported, 0);
         assert_eq!(again.updated, 0);
@@ -15320,26 +15351,27 @@ mod tests {
             .unwrap();
         assert_eq!(courses, vec!["спринт".to_string(), "лес".to_string()]);
 
+        // New queue_id on an already-imported course → keep-both second finish, not silent overwrite.
         let again = r#"{
             "items":[
                 {"id":"q3","uid":"AA","logicalId":8,"courseName":"лес","punches":[{"cp":241,"time":"11:00:00"},{"cp":31,"time":"11:30:00"},{"cp":240,"time":"12:00:00"}]}
             ]
         }"#;
         let updated = import_phone_snapshot(&mut conn, again).unwrap();
-        assert_eq!(updated.imported, 0);
-        assert_eq!(updated.updated, 1);
+        assert_eq!(updated.imported, 1);
+        assert_eq!(updated.updated, 0);
         let count_after: i64 = conn
             .query_row("SELECT COUNT(*) FROM participants", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(count_after, 2);
-        let forest_cps: i64 = conn
+        assert_eq!(count_after, 3);
+        let forest_rows: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM marks_raw WHERE finish_participant_id = (SELECT id FROM participants WHERE course_name = 'лес')",
+                "SELECT COUNT(*) FROM participants WHERE course_name = 'лес'",
                 [],
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(forest_cps, 3);
+        assert_eq!(forest_rows, 2);
     }
 
     #[test]

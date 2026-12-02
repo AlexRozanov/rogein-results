@@ -51,13 +51,15 @@ fun classifyFinishEnqueue(
     return FinishEnqueueKind.Fresh
 }
 
+/**
+ * Two or more finish rows for the same bib on the same course — conflict.
+ * Covers different physical chips and keep-both re-reads of the same chip.
+ */
 fun numberConflictIds(rows: List<FinishQueueRef>): Set<String> {
     return rows
         .filter { it.logicalId != null }
         .groupBy { it.logicalId to courseKey(it.courseName) }
-        .filter { (_, group) ->
-            group.map { normalizeChipUid(it.uid) }.filter { it.isNotEmpty() }.toSet().size > 1
-        }
+        .filter { (_, group) -> group.size > 1 }
         .values
         .flatten()
         .map { it.id }

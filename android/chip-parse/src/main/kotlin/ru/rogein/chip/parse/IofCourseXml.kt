@@ -247,16 +247,20 @@ fun buildOrientSplitPrint(
     val startLine = classified.firstOrNull { it.kind == PunchKind.Start }?.let { start ->
         "Старт: ${formatDayClock(start.mark.seconds)}"
     }
+    // Public/print: only scored punches (start, matched course CPs, finish). Repeats/extras stay in service view.
+    val used = classified.filter {
+        it.kind == PunchKind.Start || it.kind == PunchKind.Ok || it.kind == PunchKind.Finish
+    }
     val rows = ArrayList<OrientSplitPrintRow>()
     var nextCpOrder = 1
-    classified.forEachIndexed { index, item ->
+    used.forEachIndexed { index, item ->
         if (item.kind == PunchKind.Start) return@forEachIndexed
         val mark = item.mark
         val elapsed = formatRaceTime(punchLegSeconds(t0, mark.seconds))
         val splitSeconds = if (index == 0) {
             null
         } else {
-            punchLegSeconds(classified[index - 1].mark.seconds, mark.seconds)
+            punchLegSeconds(used[index - 1].mark.seconds, mark.seconds)
         }
         val split = splitSeconds?.let(::formatSplitMmSs)
         val pace = if (!showPace || splitSeconds == null) {
@@ -265,7 +269,7 @@ fun buildOrientSplitPrint(
             val meters = courseLegMeters(
                 courseControls,
                 legMeters,
-                classified[index - 1].mark.cp,
+                used[index - 1].mark.cp,
                 mark.cp,
                 startCp,
                 finishCp,

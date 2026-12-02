@@ -209,23 +209,6 @@ pub fn filter_course_with_groups(
     (cps, out)
 }
 
-fn segment_cps(seg: &CourseSegment) -> Vec<i64> {
-    match seg {
-        CourseSegment::Fixed(cp) => vec![*cp],
-        CourseSegment::Cluster(cps) => cps.clone(),
-    }
-}
-
-fn future_required(segments: &[CourseSegment], from: usize) -> HashSet<i64> {
-    let mut out = HashSet::new();
-    for seg in segments.iter().skip(from) {
-        for cp in segment_cps(seg) {
-            out.insert(cp);
-        }
-    }
-    out
-}
-
 pub fn course_taken_with_order(
     punches: &[i64],
     controls: &[i64],
@@ -254,8 +237,9 @@ pub fn course_taken_with_groups(
     let mut p = 0usize;
     let mut taken = 0usize;
 
-    for (seg_idx, seg) in segments.iter().enumerate() {
-        let future = future_required(&segments, seg_idx + 1);
+    // Like fixed-order subsequence: skip any intervening punches (including early
+    // punches of later segments). A later segment still requires its own later punch.
+    for seg in segments.iter() {
         match seg {
             CourseSegment::Fixed(cp) => {
                 let mut q = p;
@@ -293,9 +277,6 @@ pub fn course_taken_with_groups(
                             found = Some((q, cp));
                             break;
                         }
-                        if future.contains(&cp) {
-                            break;
-                        }
                         q += 1;
                     }
                     if let Some((q, cp)) = found {
@@ -327,6 +308,89 @@ pub fn course_taken_with_groups(
         }
     }
     taken
+}
+
+/// Indices in [punches] that count toward the scored course (start, matched CPs, finish).
+/// Same subsequence rule as [course_taken_with_groups]; repeats of already-taken CPs are omitted.
+pub fn scored_punch_indices(
+    punches: &[i64],
+    controls: &[i64],
+    cluster_groups: &[i32],
+    start_cp: i64,
+    finish_cp: i64,
+) -> std::collections::HashSet<usize> {
+    use std::collections::HashSet;
+    let mut used = HashSet::new();
+    if punches.is_empty() {
+        return used;
+    }
+    let mut start_idx = punches.iter().position(|cp| *cp == start_cp).unwrap_or(0);
+    if punches.get(start_idx) == Some(&start_cp) {
+        used.insert(start_idx);
+    } else {
+        start_idx = 0;
+    }
+    let finish_idx = punches
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(i, cp)| *i > start_idx && **cp == finish_cp)
+        .map(|(i, _)| i);
+    let limit = finish_idx.unwrap_or(punches.len().saturating_sub(1));
+    let mut p = start_idx + 1;
+    let segments = course_segments_from_groups(controls, cluster_groups);
+    for seg in segments {
+        match seg {
+            CourseSegment::Fixed(cp) => {
+                if cp == start_cp && used.contains(&start_idx) {
+                    continue;
+                }
+                if finish_idx.is_some() && cp == finish_cp {
+                    continue;
+                }
+                let mut q = p;
+                while q <= limit && punches[q] != cp {
+                    q += 1;
+                }
+                if q > limit || punches[q] != cp {
+                    break;
+                }
+                used.insert(q);
+                p = q + 1;
+            }
+            CourseSegment::Cluster(cps) => {
+                let mut need: HashMap<i64, usize> = HashMap::new();
+                for cp in cps {
+                    if cp == start_cp || (finish_idx.is_some() && cp == finish_cp) {
+                        continue;
+                    }
+                    *need.entry(cp).or_insert(0) += 1;
+                }
+                while need.values().any(|n| *n > 0) {
+                    let mut found: Option<(usize, i64)> = None;
+                    let mut q = p;
+                    while q <= limit {
+                        let cp = punches[q];
+                        if need.get(&cp).copied().unwrap_or(0) > 0 {
+                            found = Some((q, cp));
+                            break;
+                        }
+                        q += 1;
+                    }
+                    let Some((q, cp)) = found else {
+                        return used;
+                    };
+                    *need.get_mut(&cp).unwrap() -= 1;
+                    used.insert(q);
+                    p = q + 1;
+                }
+            }
+        }
+    }
+    if let Some(idx) = finish_idx {
+        used.insert(idx);
+    }
+    used
 }
 
 #[cfg(test)]
@@ -377,17 +441,19 @@ mod tests {
             course_taken_with_groups(&ok, &controls, &groups, &HashMap::new()),
             9
         );
-        // Enter second cluster before finishing first → stop after 73 + one of first cluster.
+        // Early punch of second cluster is skipped; first cluster can still finish later.
+        // Second cluster then misses 77 (already consumed) → incomplete.
         let early = vec![71, 72, 73, 74, 77, 75, 76, 78, 79];
         assert_eq!(
             course_taken_with_groups(&early, &controls, &groups, &HashMap::new()),
-            4
+            7
         );
-        // First cluster incomplete → second cluster punches ignored until first is done.
+        // 78/77 taken before finishing first cluster; 76 found later → first done,
+        // second still incomplete without a fresh 77/78.
         let skip = vec![71, 72, 73, 74, 75, 78, 77, 76, 79];
         assert_eq!(
             course_taken_with_groups(&skip, &controls, &groups, &HashMap::new()),
-            5
+            6
         );
     }
 
@@ -438,13 +504,47 @@ mod tests {
     }
 
     #[test]
-    fn early_fixed_before_cluster_done_fails() {
+    fn early_fixed_before_cluster_done_is_skipped_like_fixed_order() {
         let controls = vec![31, 32, 33, 34, 35, 36];
         let ro = flags(&[0, 0, 1, 1, 1, 0]);
+        // Early 36 is ignored; cluster still completes; final 36 missing → 5/6.
         let punches = vec![31, 32, 33, 36, 34, 35];
         assert_eq!(
             course_taken_with_order(&punches, &controls, &ro, &HashMap::new()),
-            3
+            5
+        );
+        // Same mistake, then a real finish punch → full course.
+        let fixed = vec![31, 32, 33, 36, 34, 35, 36];
+        assert_eq!(
+            course_taken_with_order(&fixed, &controls, &ro, &HashMap::new()),
+            6
+        );
+    }
+
+    #[test]
+    fn scored_indices_skip_repeats_of_already_taken_cp() {
+        // start 241, course 31→32, finish 240; mid repeat of 31 is not scored.
+        let punches = vec![241, 31, 31, 32, 240];
+        let controls = vec![31, 32];
+        let groups = vec![0, 0];
+        let used = scored_punch_indices(&punches, &controls, &groups, 241, 240);
+        assert_eq!(used, [0usize, 1, 3, 4].into_iter().collect());
+    }
+
+    #[test]
+    fn intervening_future_cp_between_clusters_ignored_when_corrected() {
+        // 71→72→73→[74 75]→[76 77 78]→[79 80 81 82]→83→84
+        let controls = vec![71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84];
+        let groups = vec![0, 0, 0, 1, 1, 2, 2, 2, 3, 3, 3, 3, 0, 0];
+        let a = vec![71, 72, 73, 74, 75, 84, 76, 78, 77, 80, 79, 81, 82, 83, 84];
+        let b = vec![71, 72, 73, 74, 75, 76, 78, 77, 83, 80, 79, 82, 81, 83, 84];
+        assert_eq!(
+            course_taken_with_groups(&a, &controls, &groups, &HashMap::new()),
+            14
+        );
+        assert_eq!(
+            course_taken_with_groups(&b, &controls, &groups, &HashMap::new()),
+            14
         );
     }
 

@@ -117,6 +117,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -171,6 +172,10 @@ import ru.rogein.chip.parse.orientPunchWindow
 import ru.rogein.chip.parse.parseDaySeconds
 import ru.rogein.chip.parse.rogaineSplitRows
 import ru.rogein.chip.parse.RogaineSplitKind
+import ru.rogein.chip.parse.servicePunchRows
+import ru.rogein.chip.parse.servicePunchFlagLabel
+import ru.rogein.chip.parse.ServicePunchFlag
+import ru.rogein.chip.parse.ServicePunchRow
 import ru.rogein.chip.parse.protocolRunStatus
 import ru.rogein.chip.parse.ProtocolRunStatus
 import ru.rogein.chip.parse.COPY_PUNCHES
@@ -3362,7 +3367,8 @@ private fun ResultRowDetails(
         }
         if (row.numberConflict) {
             Text(
-                "Один логический номер на разных чипах одной дистанции. Смените номер или дистанцию у одной из записей.",
+                "Дубль финиша: один номер на одной дистанции в нескольких записях. " +
+                    "Смените дистанцию (или номер) у одной либо удалите лишнюю.",
                 color = Warn,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -3504,6 +3510,7 @@ private fun ResultRowDetails(
     if (marksOpen) {
         UsedMarksDialog(
             punches = expanded,
+            allPunches = baseMarks,
             required = required,
             startCp = startCp,
             finishCp = finishCp,
@@ -3632,9 +3639,12 @@ private fun ResultRowDetails(
     }
 }
 
+private enum class MarksViewMode { Public, Service }
+
 @Composable
 private fun UsedMarksDialog(
     punches: List<OrientMark>,
+    allPunches: List<OrientMark>,
     required: List<Int>,
     startCp: Int,
     finishCp: Int,
@@ -3659,6 +3669,7 @@ private fun UsedMarksDialog(
     cpPositions: Map<Int, Pair<Double, Double>> = emptyMap(),
     metersPerUnit: Double? = null,
 ) {
+    var mode by remember { mutableStateOf(MarksViewMode.Public) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = null,
@@ -3677,63 +3688,91 @@ private fun UsedMarksDialog(
                     color = Muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (rogaine) {
-                    RogaineMarksList(
-                        punches = punches,
-                        startCp = startCp,
-                        finishCp = finishCp,
-                        startClockSeconds = startClockSeconds,
-                        pointsRaw = pointsRaw,
-                        penaltyPoints = penaltyPoints,
-                        pointsFinal = pointsFinal,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    FilterChip(
+                        selected = mode == MarksViewMode.Public,
+                        onClick = { mode = MarksViewMode.Public },
+                        label = { Text("Публичный") },
                     )
-                } else {
-                    val print = buildOrientSplitPrint(
-                        punches = punches,
-                        required = required,
-                        startCp = startCp,
-                        finishCp = finishCp,
-                        elapsedSeconds = elapsedSeconds,
-                        status = status,
-                        diagnostics = diagnostics,
-                        courseControls = courseControls,
-                        lengthMeters = lengthMeters,
-                        legMeters = legMeters,
-                        randomOrder = randomOrder,
-                        courseRandomOrder = courseRandomOrder,
-                        cpPositions = cpPositions,
-                        metersPerUnit = metersPerUnit,
+                    FilterChip(
+                        selected = mode == MarksViewMode.Service,
+                        onClick = { mode = MarksViewMode.Service },
+                        label = { Text("Служебный") },
                     )
-                    if (print == null) {
-                        Text("Нет отметок", color = Muted)
-                    } else {
-                        print.startLine?.let { line ->
-                            Text(
-                                line,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.bodySmall,
+                }
+                when (mode) {
+                    MarksViewMode.Public -> {
+                        if (rogaine) {
+                            RogaineMarksList(
+                                punches = punches,
+                                startCp = startCp,
+                                finishCp = finishCp,
+                                startClockSeconds = startClockSeconds,
+                                pointsRaw = pointsRaw,
+                                penaltyPoints = penaltyPoints,
+                                pointsFinal = pointsFinal,
                             )
-                        }
-                        Column(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                            print.rows.forEach { row ->
+                        } else {
+                            val print = buildOrientSplitPrint(
+                                punches = punches,
+                                required = required,
+                                startCp = startCp,
+                                finishCp = finishCp,
+                                elapsedSeconds = elapsedSeconds,
+                                status = status,
+                                diagnostics = diagnostics,
+                                courseControls = courseControls,
+                                lengthMeters = lengthMeters,
+                                legMeters = legMeters,
+                                randomOrder = randomOrder,
+                                courseRandomOrder = courseRandomOrder,
+                                cpPositions = cpPositions,
+                                metersPerUnit = metersPerUnit,
+                            )
+                            if (print == null) {
+                                Text("Нет отметок", color = Muted)
+                            } else {
+                                print.startLine?.let { line ->
+                                    Text(
+                                        line,
+                                        fontFamily = FontFamily.Monospace,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                Column(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    print.rows.forEach { row ->
+                                        Text(
+                                            row.text,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = if (row.wrong) Danger else Color.Unspecified,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                                Text(print.resultLine, style = MaterialTheme.typography.bodySmall)
+                                print.averageLine?.let { line ->
+                                    Text(line, style = MaterialTheme.typography.bodySmall)
+                                }
                                 Text(
-                                    row.text,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = if (row.wrong) Danger else Color.Unspecified,
+                                    print.statusLine,
+                                    color = statusColor(status),
                                     style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    softWrap = false,
                                 )
                             }
                         }
-                        Text(print.resultLine, style = MaterialTheme.typography.bodySmall)
-                        print.averageLine?.let { line ->
-                            Text(line, style = MaterialTheme.typography.bodySmall)
-                        }
-                        Text(
-                            print.statusLine,
-                            color = statusColor(status),
-                            style = MaterialTheme.typography.bodySmall,
+                    }
+                    MarksViewMode.Service -> {
+                        ServiceMarksList(
+                            punches = allPunches,
+                            courseCps = required,
+                            startCp = startCp,
+                            finishCp = finishCp,
+                            randomOrder = randomOrder,
                         )
                     }
                 }
@@ -3743,10 +3782,78 @@ private fun UsedMarksDialog(
             TextButton(onClick = onDismiss) { Text("Закрыть") }
         },
         dismissButton = {
-            if (canPrint) {
+            if (canPrint && mode == MarksViewMode.Public) {
                 TextButton(onClick = onPrint) { Text("Печать") }
             }
         },
+    )
+}
+
+@Composable
+private fun ServiceMarksList(
+    punches: List<OrientMark>,
+    courseCps: List<Int>,
+    startCp: Int,
+    finishCp: Int,
+    randomOrder: List<Int>,
+) {
+    val rows = remember(punches, courseCps, startCp, finishCp, randomOrder) {
+        servicePunchRows(punches, courseCps, startCp, finishCp, randomOrder)
+    }
+    if (rows.isEmpty()) {
+        Text("Нет отметок", color = Muted)
+        return
+    }
+    Text(
+        "№  КП   время",
+        fontFamily = FontFamily.Monospace,
+        color = Muted,
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Column(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        rows.forEach { row ->
+            ServicePunchLine(row)
+        }
+    }
+    val discarded = rows.count { it.discarded }
+    if (discarded > 0) {
+        Text(
+            "Выброшено из результата: $discarded",
+            color = Warn,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+private fun ServicePunchLine(row: ServicePunchRow) {
+    val flag = servicePunchFlagLabel(row.flag)
+    val added = if (row.added) "доб." else ""
+    val suffix = listOf(flag, added).filter { it.isNotEmpty() }.joinToString(" · ")
+    val line = buildString {
+        append(row.index.toString().padStart(2, ' '))
+        append("  ")
+        append(row.cp.toString().padStart(3, ' '))
+        append("  ")
+        append(formatDayClock(row.seconds))
+        if (suffix.isNotEmpty()) {
+            append("  ")
+            append(suffix)
+        }
+    }
+    Text(
+        line,
+        fontFamily = FontFamily.Monospace,
+        color = when (row.flag) {
+            ServicePunchFlag.None -> Color.Unspecified
+            ServicePunchFlag.OutOfOrder -> Danger
+            ServicePunchFlag.OutsideWindow, ServicePunchFlag.Extra -> Warn
+        },
+        style = MaterialTheme.typography.bodySmall.copy(
+            textDecoration = if (row.discarded) TextDecoration.LineThrough else TextDecoration.None,
+        ),
+        maxLines = 1,
+        softWrap = false,
     )
 }
 

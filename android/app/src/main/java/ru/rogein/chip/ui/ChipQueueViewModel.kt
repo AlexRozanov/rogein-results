@@ -1750,7 +1750,28 @@ class ChipQueueViewModel(
         val pending = _finishReplacePrompt.value ?: return
         _finishReplacePrompt.value = null
         viewModelScope.launch(Dispatchers.IO) {
-            saveFinishDump(pending.dump, pending.rawHex, pending.personName, pending.courseName, replace = true)
+            saveFinishDump(
+                pending.dump,
+                pending.rawHex,
+                pending.personName,
+                pending.courseName,
+                replace = true,
+            )
+        }
+    }
+
+    fun confirmFinishKeepBoth() {
+        val pending = _finishReplacePrompt.value ?: return
+        _finishReplacePrompt.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            saveFinishDump(
+                pending.dump,
+                pending.rawHex,
+                pending.personName,
+                pending.courseName,
+                replace = false,
+                keepBoth = true,
+            )
         }
     }
 
@@ -1831,10 +1852,20 @@ class ChipQueueViewModel(
         personName: String,
         course: String,
         replace: Boolean,
+        keepBoth: Boolean = false,
     ) {
         val who = personName.ifBlank { dump.logicalId?.let { "№ $it" } ?: "без номера" }
         val dist = course.ifBlank { "без дистанции" }
-        when (val result = repository.enqueue(dump, rawHex, personName, course, replace)) {
+        when (
+            val result = repository.enqueue(
+                dump,
+                rawHex,
+                personName,
+                course,
+                replace = replace,
+                keepBoth = keepBoth,
+            )
+        ) {
             is EnqueueResult.Duplicate -> {
                 _finishReplacePrompt.value = FinishReplacePrompt(
                     logicalId = result.logicalId,
@@ -1854,7 +1885,8 @@ class ChipQueueViewModel(
                         newUid = dump.uid,
                         otherUid = result.otherUid,
                     )
-                    _status.value = "№ $id: другой чип с этим номером уже в финише. Оба результата сохранены."
+                    _status.value =
+                        "№ $id: дубль финиша на этой дистанции. Оба результата сохранены как конфликт."
                     signalError()
                 } else {
                     val saved = if (result.snapshotError == null) {

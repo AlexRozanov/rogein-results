@@ -1,5 +1,7 @@
 package ru.rogein.chip.parse
 
+import java.util.IdentityHashMap
+
 data class OrientMark(
     val cp: Int,
     val seconds: Int,
@@ -148,6 +150,14 @@ fun orientMarkOrder(marks: List<OrientMark>): List<OrientMark> =
         compareBy<OrientMark> { it.seconds }
             .thenBy { it.seq }
             .thenBy { if (it.added) 1 else 0 },
+    )
+
+/** Chip memory order (cell index), for the service marks view. */
+fun chipMarkOrder(marks: List<OrientMark>): List<OrientMark> =
+    marks.sortedWith(
+        compareBy<OrientMark> { it.seq }
+            .thenBy { if (it.added) 1 else 0 }
+            .thenBy { it.seconds },
     )
 
 fun orientPunchWindow(marks: List<OrientMark>, startCp: Int, finishCp: Int): List<OrientMark> {
@@ -461,7 +471,7 @@ fun classifyActualPunches(
             return@mapIndexed keep(mark, PunchKind.Ok)
         }
         if (segIdx >= segments.size) {
-            return@mapIndexed keep(mark, if (mark.cp in courseCps) PunchKind.Ok else PunchKind.Extra)
+            return@mapIndexed keep(mark, PunchKind.Extra)
         }
         when (val seg = segments[segIdx]) {
             is CourseSegment.Fixed -> {
@@ -481,7 +491,8 @@ fun classifyActualPunches(
                     }
                     return@mapIndexed afterError(mark)
                 }
-                keep(mark, if (mark.cp in courseCps) PunchKind.Ok else PunchKind.Extra)
+                // Past course CP (repeat) or unknown — not for scoring.
+                keep(mark, PunchKind.Extra)
             }
             is CourseSegment.Cluster -> {
                 if ((clusterNeed[mark.cp] ?: 0) > 0) {
@@ -496,10 +507,142 @@ fun classifyActualPunches(
                     }
                     return@mapIndexed afterError(mark)
                 }
-                keep(mark, if (mark.cp in courseCps) PunchKind.Ok else PunchKind.Extra)
+                keep(mark, PunchKind.Extra)
             }
         }
     }
+}
+
+/** Why a punch is shown as discarded in the service (judge) marks list. */
+enum class ServicePunchFlag {
+    None,
+    OutsideWindow,
+    Extra,
+    OutOfOrder,
+}
+
+data class ServicePunchRow(
+    /** 1-based order in the full chip list. */
+    val index: Int,
+    val cp: Int,
+    val seconds: Int,
+    val flag: ServicePunchFlag,
+    val added: Boolean = false,
+) {
+    val discarded: Boolean get() = flag != ServicePunchFlag.None
+}
+
+/**
+ * Full punch list for the service marks view: every mark on the chip (incl. duplicates
+ * and punches outside the start–finish window), with discarded flags.
+ * Display order follows chip cells ([chipMarkOrder]); scoring flags use time order.
+ */
+fun servicePunchRows(
+    marks: List<OrientMark>,
+    courseCps: List<Int>,
+    startCp: Int,
+    finishCp: Int,
+    randomOrder: List<Int> = emptyList(),
+): List<ServicePunchRow> {
+    if (marks.isEmpty()) return emptyList()
+    val byTime = orientMarkOrder(marks)
+    var startIdx = byTime.indexOfFirst { it.cp == startCp }
+    if (startIdx < 0) startIdx = 0
+    val finishIdx = byTime.indices.reversed().firstOrNull { i ->
+        i > startIdx && byTime[i].cp == finishCp
+    } ?: byTime.lastIndex
+    val classified = classifyActualPunches(byTime, courseCps, startCp, finishCp, randomOrder)
+    val used = scoredPunchIndices(byTime, courseCps, startCp, finishCp, randomOrder)
+    val flagByMark = IdentityHashMap<OrientMark, ServicePunchFlag>()
+    classified.forEachIndexed { i, row ->
+        val outside = i < startIdx || i > finishIdx
+        flagByMark[row.mark] = when {
+            outside -> ServicePunchFlag.OutsideWindow
+            row.kind == PunchKind.OutOfOrder -> ServicePunchFlag.OutOfOrder
+            row.kind == PunchKind.Extra -> ServicePunchFlag.Extra
+            i !in used -> ServicePunchFlag.Extra
+            else -> ServicePunchFlag.None
+        }
+    }
+    return chipMarkOrder(marks).mapIndexed { i, mark ->
+        ServicePunchRow(
+            index = i + 1,
+            cp = mark.cp,
+            seconds = mark.seconds,
+            flag = flagByMark[mark] ?: ServicePunchFlag.None,
+            added = mark.added,
+        )
+    }
+}
+
+/**
+ * Indices in [sorted] that count toward the scored course (start, matched CPs, finish).
+ * Duplicates and skipped early punches are omitted — same subsequence rule as scoring.
+ */
+fun scoredPunchIndices(
+    sorted: List<OrientMark>,
+    courseCps: List<Int>,
+    startCp: Int,
+    finishCp: Int,
+    randomOrder: List<Int> = emptyList(),
+): Set<Int> {
+    if (sorted.isEmpty()) return emptySet()
+    val used = HashSet<Int>()
+    var startIdx = sorted.indexOfFirst { it.cp == startCp }
+    if (startIdx < 0) startIdx = 0 else used += startIdx
+    val finishIdx = sorted.indices.reversed().firstOrNull { i ->
+        i > startIdx && sorted[i].cp == finishCp
+    }
+    val limit = finishIdx ?: sorted.lastIndex
+    var p = startIdx + 1
+    val segments = courseSegments(courseCps, randomOrder)
+    for (seg in segments) {
+        when (seg) {
+            is CourseSegment.Fixed -> {
+                if (seg.cp == startCp && startIdx in used) continue
+                if (finishIdx != null && seg.cp == finishCp) continue
+                var q = p
+                while (q <= limit && sorted[q].cp != seg.cp) q += 1
+                if (q > limit || sorted[q].cp != seg.cp) break
+                used += q
+                p = q + 1
+            }
+            is CourseSegment.Cluster -> {
+                val need = LinkedHashMap<Int, Int>()
+                for (cp in seg.cps) {
+                    if (cp == startCp || (finishIdx != null && cp == finishCp)) continue
+                    need[cp] = (need[cp] ?: 0) + 1
+                }
+                while (need.values.any { it > 0 }) {
+                    var foundIdx = -1
+                    var foundCp = 0
+                    var q = p
+                    while (q <= limit) {
+                        val cp = sorted[q].cp
+                        if ((need[cp] ?: 0) > 0) {
+                            foundIdx = q
+                            foundCp = cp
+                            break
+                        }
+                        q += 1
+                    }
+                    if (foundIdx < 0) return used
+                    need[foundCp] = (need[foundCp] ?: 1) - 1
+                    used += foundIdx
+                    p = foundIdx + 1
+                }
+            }
+        }
+    }
+    finishIdx?.let { used += it }
+    return used
+}
+
+fun servicePunchFlagLabel(flag: ServicePunchFlag): String = when (flag) {
+    ServicePunchFlag.None -> ""
+    ServicePunchFlag.OutsideWindow -> "вне окна"
+    ServicePunchFlag.Extra -> "лишняя"
+    ServicePunchFlag.OutOfOrder -> "не по порядку"
 }
 
 fun addableCourseCps(progress: List<CourseCpProgress>): List<Pair<Int, Int>> {
@@ -688,8 +831,11 @@ fun applyOrientExclusionRules(
             finishCp,
             randomOrder,
         )
+        // Only scored punches — repeats of already-taken CPs must not re-trigger exclusions.
+        val scoredIdx = scoredPunchIndices(window, required, startCp, finishCp, randomOrder)
         var pending: Int? = null
-        for (mark in window) {
+        for ((i, mark) in window.withIndex()) {
+            if (i !in scoredIdx) continue
             if (mark.cp in fromSet) {
                 pending = mark.seconds
             } else if (mark.cp in toSet) {
@@ -797,7 +943,7 @@ private fun calculateOrientResultInner(
     val orderBroken = required != null &&
         classifyActualPunches(expanded, required, startCp, settings.finishCp, requiredRandomOrder)
             .any { it.wrong }
-    // Матчер уже останавливается на раннем КП следующего сегмента; orderBroken — доп. страховка.
+    // orderBroken: ранний КП следующего сегмента без исправления. Повторы уже взятых КП — Extra, не wrong.
     val complete = required != null && taken == required.size && !orderBroken
     if (required != null && !complete) diagnostics += "course_incomplete"
     var elapsed = window.last().seconds - window.first().seconds

@@ -15,6 +15,12 @@ import {
   courseSeqSeparator,
   filterCourseWithOrder,
 } from "../courseOrder";
+import {
+  formatDayClockFromMarkTime,
+  publicSplitRows,
+  servicePunchFlagLabel,
+  servicePunchRows,
+} from "../orientMarks";
 
 const props = defineProps<{
   resultId: number | null;
@@ -303,6 +309,30 @@ const courseProgress = computed(() => {
   const end = finishIdx >= 0 ? finishIdx : marks.length - 1;
   const punches = marks.slice(startIdx, end + 1).map((m) => m.cp_number);
   return matchCourseProgress(punches, required, addCpCounts.value, courseRandomOrder.value);
+});
+
+const publicMarksView = computed(() => {
+  const marks = details.value?.corrected_marks ?? [];
+  if (!marks.length) return null;
+  return publicSplitRows(
+    marks,
+    courseControls.value,
+    startCp.value ?? 0,
+    finishCp.value,
+    courseRandomOrder.value,
+  );
+});
+
+const serviceMarksView = computed(() => {
+  const marks = details.value?.raw_marks ?? [];
+  if (!marks.length) return [];
+  return servicePunchRows(
+    marks,
+    courseControls.value,
+    startCp.value ?? 0,
+    finishCp.value,
+    courseRandomOrder.value,
+  );
 });
 
 const missingCourseCps = computed(() => courseProgress.value.filter((item) => !item.taken));
@@ -1372,52 +1402,98 @@ async function openPathWindow() {
 
     <div v-if="details" class="participant-grid two-col">
       <section class="native-tools nested-card">
-        <h3>Использованные отметки (после корректировок)</h3>
+        <h3>Использованные отметки (публичный вид)</h3>
         <p v-if="isOrient" class="subtitle">
-          Время и перегоны — только по отметкам чипа. КП из «Добавить КП» в эту таблицу не попадают.
+          Только отметки в зачёт (как распечатка). Повторы и лишние КП сюда не входят.
         </p>
         <div class="native-results-wrap">
-          <table class="native-results">
-          <thead>
-            <tr><th>#</th><th>КП</th><th>Время отметки</th><th>Перегон</th></tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="(m, idx) in details.corrected_marks"
-              :key="`${m.seq}-${m.cp_number}-${m.mark_time}`"
-            >
-              <td>{{ idx + 1 }}</td>
-              <td>{{ m.cp_number }}</td>
-              <td>{{ m.mark_time }}</td>
-              <td>
-                {{
-                  idx === 0
-                    ? "-"
-                    : fmtHms(
-                        diffSeconds(details.corrected_marks[idx - 1].mark_time, m.mark_time),
-                      )
-                }}
-              </td>
-            </tr>
-          </tbody>
+          <template v-if="isOrient && publicMarksView">
+            <p v-if="publicMarksView.startLine" class="mono-line">{{ publicMarksView.startLine }}</p>
+            <table class="native-results">
+              <thead>
+                <tr><th>№</th><th>КП</th><th>От старта</th><th>Сплит</th></tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, idx) in publicMarksView.rows" :key="`pub-${idx}-${row.label}`">
+                  <td>{{ row.n ?? "" }}</td>
+                  <td>{{ row.label }}</td>
+                  <td>{{ row.raceTime }}</td>
+                  <td>{{ row.split }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="mono-line">{{ publicMarksView.resultLine }}</p>
+          </template>
+          <table v-else class="native-results">
+            <thead>
+              <tr><th>#</th><th>КП</th><th>Время отметки</th><th>Перегон</th></tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="(m, idx) in details.corrected_marks"
+                :key="`${m.seq}-${m.cp_number}-${m.mark_time}`"
+              >
+                <td>{{ idx + 1 }}</td>
+                <td>{{ m.cp_number }}</td>
+                <td>{{ m.mark_time }}</td>
+                <td>
+                  {{
+                    idx === 0
+                      ? "-"
+                      : fmtHms(
+                          diffSeconds(details.corrected_marks[idx - 1].mark_time, m.mark_time),
+                        )
+                  }}
+                </td>
+              </tr>
+            </tbody>
           </table>
         </div>
       </section>
 
       <section class="native-tools nested-card">
-        <h3>Сырые отметки из CSV</h3>
+        <h3>Сырые отметки (служебный вид)</h3>
+        <p v-if="isOrient" class="subtitle">
+          Порядок ячеек чипа. Выброшенные из результата помечены.
+        </p>
         <div class="native-results-wrap">
-          <table class="native-results">
-          <thead>
-            <tr><th>seq</th><th>КП</th><th>Время</th></tr>
-          </thead>
-          <tbody>
-            <tr v-for="m in details.raw_marks" :key="`${m.seq}-${m.cp_number}-${m.mark_time}`">
-              <td>{{ m.seq }}</td>
-              <td>{{ m.cp_number }}</td>
-              <td>{{ m.mark_time }}</td>
-            </tr>
-          </tbody>
+          <table v-if="isOrient" class="native-results">
+            <thead>
+              <tr><th>№</th><th>КП</th><th>Время</th><th>Статус</th></tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="row in serviceMarksView"
+                :key="`svc-${row.index}-${row.cp}-${row.mark_time}`"
+                :class="{ 'mark-discarded': row.discarded }"
+              >
+                <td>{{ row.index }}</td>
+                <td>{{ row.cp }}</td>
+                <td>{{ formatDayClockFromMarkTime(row.mark_time) }}</td>
+                <td>
+                  {{
+                    [
+                      servicePunchFlagLabel(row.flag),
+                      row.added ? "доб." : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || "—"
+                  }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <table v-else class="native-results">
+            <thead>
+              <tr><th>seq</th><th>КП</th><th>Время</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="m in details.raw_marks" :key="`${m.seq}-${m.cp_number}-${m.mark_time}`">
+                <td>{{ m.seq }}</td>
+                <td>{{ m.cp_number }}</td>
+                <td>{{ m.mark_time }}</td>
+              </tr>
+            </tbody>
           </table>
         </div>
       </section>
@@ -1458,3 +1534,15 @@ async function openPathWindow() {
     />
   </main>
 </template>
+
+<style scoped>
+.mono-line {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9rem;
+  margin: 0.35rem 0;
+}
+.mark-discarded td {
+  color: #8a5a00;
+  text-decoration: line-through;
+}
+</style>

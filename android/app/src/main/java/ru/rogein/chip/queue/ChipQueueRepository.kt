@@ -81,13 +81,18 @@ class ChipQueueRepository(
 
     suspend fun ensureCurrentStart() = archive.ensureCurrent()
 
-    /** Saved — чип в очереди. Duplicate — этот же физический чип уже считан на этой дистанции. */
+    /**
+     * Saved — чип в очереди.
+     * Duplicate — этот же физический чип уже считан на этой дистанции (нужен выбор: replace / keepBoth).
+     * [keepBoth] — вторая запись при том же №+дистанции (конфликт в протоколе).
+     */
     suspend fun enqueue(
         dump: ChipDump,
         rawHex: String = "",
         personName: String = "",
         courseName: String = "",
         replace: Boolean = false,
+        keepBoth: Boolean = false,
         publish: Boolean = true,
         source: String = "nfc",
     ): EnqueueResult {
@@ -109,10 +114,10 @@ class ChipQueueRepository(
             }
             kind = FinishEnqueueKind.SameChip
         }
-        if (kind == FinishEnqueueKind.SameChip && !replace) {
+        if (kind == FinishEnqueueKind.SameChip && !replace && !keepBoth) {
             return EnqueueResult.Duplicate(dump.logicalId, course)
         }
-        val keep = if (kind == FinishEnqueueKind.SameChip) {
+        val keep = if (kind == FinishEnqueueKind.SameChip && !keepBoth) {
             matchExistingFinish(dump, course, items) ?: synthetic
         } else {
             null

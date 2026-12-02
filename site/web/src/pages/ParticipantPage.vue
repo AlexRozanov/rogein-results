@@ -251,17 +251,20 @@ const courseProgress = computed(() => {
     selectedGroup.value?.course_random_order ?? [],
     required.length,
   );
+  // Per-slot matching: one punch cannot satisfy two identical course CPs.
+  const okSlots = classifiedPunches.value
+    .filter((row) => row.kind === "ok")
+    .map((row) => row.cp);
+  let okAt = 0;
   const actual = new Set(
     classifiedPunches.value
       .filter((row) => row.kind !== "missed")
       .map((row) => row.cp),
   );
-  const taken = new Set(
-    classifiedPunches.value.filter((row) => row.kind === "ok").map((row) => row.cp),
-  );
   let firstMiss = true;
   return required.map((cp, index) => {
-    const isTaken = taken.has(cp);
+    const isTaken = okAt < okSlots.length && okSlots[okAt] === cp;
+    if (isTaken) okAt += 1;
     const punched = actual.has(cp);
     const blocker = !isTaken && !punched && firstMiss;
     if (!isTaken) firstMiss = false;
@@ -435,7 +438,10 @@ const markView = computed(() => {
 
 const orientSplitView = computed(() => {
   if (!isOrient.value) return null;
-  const punches = classifiedPunches.value.filter((row) => row.kind !== "missed");
+  // Public splits: only scored punches (start / matched CPs / finish). Repeats stay in extras.
+  const punches = classifiedPunches.value.filter(
+    (row) => row.kind === "start" || row.kind === "ok" || row.kind === "finish",
+  );
   if (!punches.length) return null;
   const start = startCp.value;
   const finish = finishCp.value;
@@ -536,8 +542,8 @@ const orientSplitView = computed(() => {
       time: formatRaceTime(elapsedSec),
       split: splitSec == null ? "" : formatSplitMmSs(splitSec),
       pace,
-      wrong: row.kind === "extra" || row.kind === "out_of_order",
-      note: row.added ? "добавлено вручную" : punchKindNote(row.kind),
+      wrong: false,
+      note: row.added ? "добавлено вручную" : "",
       added: row.added === true,
     });
   });

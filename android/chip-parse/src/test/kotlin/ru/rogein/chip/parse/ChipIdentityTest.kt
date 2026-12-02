@@ -72,6 +72,17 @@ class ChipIdentityTest {
     }
 
     @Test
+    fun conflictIdsForKeepBothSameChip() {
+        val ids = numberConflictIds(
+            listOf(
+                ref("a", "04AA", 10, "6ч"),
+                ref("b", "04AA", 10, "6ч"),
+            ),
+        )
+        assertEquals(setOf("a", "b"), ids)
+    }
+
+    @Test
     fun sameChipTwoCoursesIsNotConflict() {
         val ids = numberConflictIds(
             listOf(

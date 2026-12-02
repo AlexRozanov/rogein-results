@@ -317,7 +317,7 @@ export function classifyCoursePunches(
       continue;
     }
     if (segIdx >= segments.length) {
-      out.push(emitPunch(mark, courseCps.includes(cp) ? "ok" : "extra"));
+      out.push(emitPunch(mark, "extra"));
       continue;
     }
     const seg = segments[segIdx];
@@ -336,10 +336,7 @@ export function classifyCoursePunches(
         out.push(emitPunch(mark, laterSame() ? "extra" : "out_of_order"));
         continue;
       }
-      if (courseCps.includes(cp)) {
-        out.push(emitPunch(mark, "out_of_order"));
-        continue;
-      }
+      // Past course CP (repeat) or unknown — not for scoring / public splits.
       out.push(emitPunch(mark, "extra"));
       continue;
     }
@@ -354,7 +351,7 @@ export function classifyCoursePunches(
       out.push(emitPunch(mark, laterSame() ? "extra" : "out_of_order"));
       continue;
     }
-    out.push(emitPunch(mark, courseCps.includes(cp) ? "ok" : "extra"));
+    out.push(emitPunch(mark, "extra"));
   }
   for (let s = segIdx; s < segments.length; s += 1) {
     const seg = segments[s];
