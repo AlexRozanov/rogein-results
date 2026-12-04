@@ -330,10 +330,24 @@ function onPhotoPasteKey(event: KeyboardEvent) {
 async function makeCover(photoId: number) {
   const id = upcomingId.value;
   if (!id) return;
-  photos.value = await api<StartPhoto[]>(
-    `/api/admin/upcoming/${id}/photos/${photoId}/cover`,
-    { method: "POST" },
-  );
+  error.value = "";
+  try {
+    photos.value = await api<StartPhoto[]>(
+      `/api/admin/upcoming/${id}/photos/${photoId}/cover`,
+      { method: "POST" },
+    );
+  } catch (e) {
+    error.value = String(e).replace(/^Error:\s*/, "");
+  }
+}
+
+function onCoverToggle(photo: StartPhoto, event: Event) {
+  const input = event.target as HTMLInputElement;
+  if (photo.cover || !input.checked) {
+    input.checked = photo.cover;
+    return;
+  }
+  void makeCover(photo.id);
 }
 
 async function removePhoto(photoId: number) {
@@ -618,9 +632,14 @@ onBeforeUnmount(() => {
           >
             <img :src="photo.w640" alt="" />
             <figcaption>
-              <button class="btn" type="button" :disabled="photo.cover" @click="makeCover(photo.id)">
-                {{ photo.cover ? "Обложка" : "Сделать обложкой" }}
-              </button>
+              <label class="admin-photo-cover">
+                <input
+                  type="checkbox"
+                  :checked="photo.cover"
+                  @change="onCoverToggle(photo, $event)"
+                />
+                Обложка
+              </label>
               <button class="btn" type="button" @click="removePhoto(photo.id)">Удалить</button>
             </figcaption>
           </figure>

@@ -799,9 +799,29 @@ a.start-side:hover {
 
 .admin-photo figcaption {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   padding: 8px;
+}
+
+.admin-photo-cover {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.92rem;
+  font-weight: 650;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.admin-photo-cover input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--green-dark);
+  cursor: pointer;
 }
 
 @media (max-width: 640px) {
@@ -2579,13 +2599,16 @@ th { color: #64748b; font-weight: 600; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 8px 14px;
-  border-radius: 8px;
+  padding: 8px 16px;
+  border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--card);
   color: var(--ink);
   text-decoration: none;
   font: inherit;
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.2;
   cursor: pointer;
 }
 
@@ -2617,10 +2640,10 @@ th { color: #64748b; font-weight: 600; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.35rem;
-  height: 2.35rem;
+  width: calc(0.92rem * 1.2 + 18px);
+  height: calc(0.92rem * 1.2 + 18px);
   padding: 0;
-  border-radius: 10px;
+  border-radius: 999px;
   border: 1px solid var(--line);
   background: #fff;
   color: var(--ink);
@@ -2656,6 +2679,7 @@ th { color: #64748b; font-weight: 600; }
 .admin-header .admin-icon-btn {
   width: 2.2rem;
   height: 2.2rem;
+  border-radius: 10px;
   border-color: transparent;
   background: transparent;
   color: #e7f3ea;
