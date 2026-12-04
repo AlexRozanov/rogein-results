@@ -9,9 +9,14 @@ export type StartPhoto = {
   w1920: string;
 };
 
-const props = defineProps<{
-  photos: StartPhoto[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    photos: StartPhoto[];
+    bare?: boolean;
+    hero?: boolean;
+  }>(),
+  { bare: false, hero: false },
+);
 
 const open = ref<number | null>(null);
 const scroller = ref<HTMLElement | null>(null);
@@ -114,8 +119,12 @@ watch(
 </script>
 
 <template>
-  <section v-if="photos.length" class="start-gallery" :class="{ 'is-single': photos.length === 1 }">
-    <h2>Фотографии</h2>
+  <section
+    v-if="photos.length"
+    class="start-gallery"
+    :class="{ 'is-single': photos.length === 1, 'is-bare': bare, 'is-hero': hero }"
+  >
+    <h2 v-if="!bare">Фотографии</h2>
     <div class="start-gallery-frame">
       <button
         v-if="canScroll"
