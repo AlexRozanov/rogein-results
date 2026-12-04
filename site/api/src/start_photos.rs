@@ -179,7 +179,10 @@ pub async fn list_calendar(
             NULLIF(btrim(u.bulletin->>'registration_url'), '') AS registration_url
         FROM upcoming_events u
         LEFT JOIN events e ON e.id = u.published_event_id AND e.status = 'published'
-        WHERE u.status = 'announced'
+        WHERE (
+                u.status = 'announced'
+                OR (u.status = 'completed' AND e.id IS NOT NULL)
+              )
           AND ($1::text IS NULL OR u.sport_kind = $1)
         "#,
     )
