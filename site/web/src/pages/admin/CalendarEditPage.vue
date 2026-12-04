@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api } from "../../auth";
 import {
@@ -54,6 +54,8 @@ const slugTouched = ref(false);
 const previewMode = ref(false);
 const photos = ref<StartPhoto[]>([]);
 const photoBusy = ref(false);
+const photoDrop = ref(false);
+let photoDragDepth = 0;
 
 const generatedSlug = computed(() =>
   buildEventSlug(competitionDate.value, title.value),
@@ -200,12 +202,27 @@ async function loadPhotos() {
   photos.value = await api<StartPhoto[]>(`/api/admin/upcoming/${id}/photos`);
 }
 
-async function onPhotoFiles(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const files = [...(input.files ?? [])];
-  input.value = "";
+function imageFiles(list: Iterable<File> | null | undefined): File[] {
+  return [...(list ?? [])].filter(
+    (file) => file.type.startsWith("image/") || /\.(jpe?g|png|webp|gif)$/i.test(file.name),
+  );
+}
+
+function filesFromClipboard(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const fromItems: File[] = [];
+  for (const item of data.items ?? []) {
+    if (item.kind !== "file" || !item.type.startsWith("image/")) continue;
+    const file = item.getAsFile();
+    if (file) fromItems.push(file);
+  }
+  if (fromItems.length) return fromItems;
+  return imageFiles(data.files);
+}
+
+async function uploadPhotoFiles(files: File[]) {
   const id = upcomingId.value;
-  if (!id || !files.length) return;
+  if (!id || !files.length || photoBusy.value) return;
   photoBusy.value = true;
   error.value = "";
   saved.value = "";
@@ -222,12 +239,55 @@ async function onPhotoFiles(event: Event) {
       if (!res.ok) throw new Error(text || res.statusText);
       photos.value = JSON.parse(text) as StartPhoto[];
     }
-    saved.value = "Фотографии сохранены.";
+    saved.value = files.length > 1 ? "Фотографии сохранены." : "Фотография сохранена.";
   } catch (e) {
     error.value = String(e).replace(/^Error:\s*/, "");
   } finally {
     photoBusy.value = false;
   }
+}
+
+function onPhotoFiles(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = imageFiles(input.files);
+  input.value = "";
+  void uploadPhotoFiles(files);
+}
+
+function onPhotoDragEnter(event: DragEvent) {
+  if (photoBusy.value || !event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  photoDragDepth += 1;
+  photoDrop.value = true;
+}
+
+function onPhotoDragOver(event: DragEvent) {
+  if (photoBusy.value || !event.dataTransfer?.types.includes("Files")) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+}
+
+function onPhotoDragLeave() {
+  photoDragDepth = Math.max(0, photoDragDepth - 1);
+  if (photoDragDepth === 0) photoDrop.value = false;
+}
+
+function onPhotoDrop(event: DragEvent) {
+  event.preventDefault();
+  photoDragDepth = 0;
+  photoDrop.value = false;
+  if (photoBusy.value) return;
+  void uploadPhotoFiles(imageFiles(event.dataTransfer?.files));
+}
+
+function onWindowPaste(event: ClipboardEvent) {
+  if (!upcomingId.value || photoBusy.value) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("input, textarea, select, [contenteditable='true'], .ProseMirror")) return;
+  const files = filesFromClipboard(event.clipboardData);
+  if (!files.length) return;
+  event.preventDefault();
+  void uploadPhotoFiles(files);
 }
 
 async function makeCover(photoId: number) {
@@ -362,7 +422,13 @@ async function onBulletinSave(payload: Bulletin) {
   }
 }
 
-onMounted(load);
+onMounted(() => {
+  window.addEventListener("paste", onWindowPaste);
+  void load();
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("paste", onWindowPaste);
+});
 </script>
 
 <template>
@@ -471,21 +537,31 @@ onMounted(load);
       <h2 class="admin-block-title">Фотографии</h2>
       <p v-if="!upcomingId" class="muted">Сначала сохраните старт, затем можно загрузить фотографии.</p>
       <template v-else>
-        <p class="muted">
-          Первая фотография становится обложкой календаря. Остальные видны на странице старта.
-          Исходный файл не публикуется: на сайт попадают копии 640, 1280 и 1920 по длинной стороне.
-        </p>
-        <label class="btn">
-          {{ photoBusy ? "Загружаем…" : "Добавить фото" }}
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            multiple
-            hidden
-            :disabled="photoBusy"
-            @change="onPhotoFiles"
-          />
-        </label>
+        <div
+          class="photo-drop"
+          :class="{ 'is-over': photoDrop, 'is-busy': photoBusy }"
+          @dragenter="onPhotoDragEnter"
+          @dragover="onPhotoDragOver"
+          @dragleave="onPhotoDragLeave"
+          @drop="onPhotoDrop"
+        >
+          <p class="muted">
+            Перетащите снимки сюда или вставьте скопированное изображение.
+            Первая фотография становится обложкой календаря, остальные видны на странице старта.
+            На сайт попадают уменьшенные копии, исходный файл не публикуется.
+          </p>
+          <label class="btn">
+            {{ photoBusy ? "Загружаем…" : "Выбрать файлы" }}
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              hidden
+              :disabled="photoBusy"
+              @change="onPhotoFiles"
+            />
+          </label>
+        </div>
         <div v-if="photos.length" class="admin-photos">
           <figure
             v-for="photo in photos"
