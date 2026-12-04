@@ -640,7 +640,15 @@ onBeforeUnmount(() => {
                 />
                 Обложка
               </label>
-              <button class="btn" type="button" @click="removePhoto(photo.id)">Удалить</button>
+              <button
+                class="admin-icon-btn is-danger"
+                type="button"
+                title="Удалить фотографию"
+                aria-label="Удалить фотографию"
+                @click="removePhoto(photo.id)"
+              >
+                <AdminIcon name="trash" />
+              </button>
             </figcaption>
           </figure>
         </div>
