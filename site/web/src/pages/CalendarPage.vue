@@ -249,7 +249,6 @@ watch(() => [route.query.period, route.query.kind, route.query.from, route.query
           :title="item.title"
           :date="item.competition_date"
           :sport-kind="item.sport_kind"
-          :cover-url="item.cover_url"
           :summary-html="!item.has_protocol && item.summary ? richTextHtml(item.summary) : ''"
           :meta="meta(item)"
           :side="side(item).text"

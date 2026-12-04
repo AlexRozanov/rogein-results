@@ -679,23 +679,45 @@ a.start-side:hover {
   color: var(--green-dark);
 }
 
-.start-gallery-grid {
-  display: grid;
+.start-gallery-frame {
+  position: relative;
+  container-type: inline-size;
+}
+
+.start-gallery-track {
+  display: flex;
   gap: 8px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
 }
 
-.start-gallery.is-single .start-gallery-grid {
-  grid-template-columns: 1fr;
+.start-gallery-track::-webkit-scrollbar {
+  display: none;
 }
 
-.start-gallery button {
+.start-gallery-slide {
+  flex: 0 0 100%;
+  scroll-snap-align: start;
   padding: 0;
   border: 0;
   background: #101610;
   cursor: zoom-in;
   border-radius: 12px;
   overflow: hidden;
+}
+
+@container (min-width: 520px) {
+  .start-gallery:not(.is-single) .start-gallery-slide {
+    flex-basis: calc((100% - 8px) / 2);
+  }
+}
+
+@container (min-width: 760px) {
+  .start-gallery:not(.is-single) .start-gallery-slide {
+    flex-basis: calc((100% - 16px) / 3);
+  }
 }
 
 .start-gallery img {
@@ -705,15 +727,62 @@ a.start-side:hover {
   display: block;
 }
 
-.start-gallery.is-single img {
-  aspect-ratio: 16 / 10;
-  max-height: 28rem;
+.start-gallery-arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.15rem;
+  height: 2.15rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 252 246 / 92%);
+  color: var(--ink);
+  box-shadow: 0 2px 10px rgb(22 58 42 / 22%);
+  cursor: pointer;
 }
 
-@media (min-width: 720px) {
-  .start-gallery:not(.is-single) .start-gallery-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+.start-gallery-arrow svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.start-gallery-arrow.is-prev { left: 8px; }
+.start-gallery-arrow.is-next { right: 8px; }
+
+.start-gallery-arrow:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.start-gallery-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.start-gallery-dots button {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: #c9c3b4;
+  cursor: pointer;
+}
+
+.start-gallery-dots button.is-on {
+  background: var(--green-dark);
 }
 
 .lightbox {
