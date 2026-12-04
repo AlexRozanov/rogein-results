@@ -7,7 +7,7 @@ use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use chrono::{Datelike, NaiveDate, Utc};
-use image::codecs::webp::WebPEncoder;
+use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ExtendedColorType, GenericImageView, ImageReader};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -18,6 +18,7 @@ use crate::models::StartPhotoPublic;
 use crate::{internal, parse_date_param, sport_kind_filter, AppState};
 
 const EDGES: [u32; 3] = [640, 1280, 1920];
+const JPEG_QUALITY: u8 = 82;
 const MAX_BYTES: usize = 20 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
@@ -83,7 +84,73 @@ fn photo_public(row: &PhotoRow) -> StartPhotoPublic {
 }
 
 pub fn photo_url(upcoming_id: i64, photo_id: i64, edge: u32) -> String {
-    format!("/media/starts/{upcoming_id}/{photo_id}-{edge}.webp")
+    format!("/media/starts/{upcoming_id}/{photo_id}-{edge}.jpg")
+}
+
+fn variant_path(dir: &std::path::Path, photo_id: i64, edge: u32, ext: &str) -> PathBuf {
+    dir.join(format!("{photo_id}-{edge}.{ext}"))
+}
+
+/// Старые загрузки лежат как lossless WebP и весят как оригинал.
+/// Один раз пишем JPEG-копии, которые отдаёт сайт.
+pub fn recompress_existing_photos(media_dir: &std::path::Path) -> usize {
+    let root = media_dir.join("starts");
+    let Ok(dirs) = std::fs::read_dir(&root) else {
+        return 0;
+    };
+    let mut converted = 0usize;
+    for entry in dirs.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Ok(files) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        let mut ids = std::collections::BTreeSet::new();
+        for file in files.flatten() {
+            let name = file.file_name().to_string_lossy().into_owned();
+            let Some((id, rest)) = name.split_once('-') else {
+                continue;
+            };
+            if !rest.ends_with(".webp") && !rest.ends_with(".jpg") {
+                continue;
+            }
+            if let Ok(id) = id.parse::<i64>() {
+                ids.insert(id);
+            }
+        }
+        for id in ids {
+            if ensure_jpeg_variants(&path, id) {
+                converted += 1;
+            }
+        }
+    }
+    converted
+}
+
+fn ensure_jpeg_variants(dir: &std::path::Path, photo_id: i64) -> bool {
+    if EDGES
+        .iter()
+        .all(|edge| variant_path(dir, photo_id, *edge, "jpg").is_file())
+    {
+        return false;
+    }
+    let source = EDGES.iter().rev().find_map(|edge| {
+        let webp = variant_path(dir, photo_id, *edge, "webp");
+        if webp.is_file() {
+            return Some(webp);
+        }
+        let jpg = variant_path(dir, photo_id, *edge, "jpg");
+        jpg.is_file().then_some(jpg)
+    });
+    let Some(source) = source else {
+        return false;
+    };
+    let Ok(img) = image::open(&source) else {
+        return false;
+    };
+    write_variants_in(dir, photo_id, &img).is_ok()
 }
 
 fn photo_dir(media_dir: &std::path::Path, upcoming_id: i64) -> PathBuf {
@@ -440,8 +507,10 @@ pub async fn delete_photo(
     if was_cover.is_none() {
         return Err((StatusCode::NOT_FOUND, "Фотография не найдена".into()));
     }
+    let dir = photo_dir(&state.media_dir, id);
     for edge in EDGES {
-        let _ = std::fs::remove_file(photo_dir(&state.media_dir, id).join(format!("{photo_id}-{edge}.webp")));
+        let _ = std::fs::remove_file(variant_path(&dir, photo_id, edge, "jpg"));
+        let _ = std::fs::remove_file(variant_path(&dir, photo_id, edge, "webp"));
     }
     if was_cover == Some(true) {
         let _ = sqlx::query(
@@ -486,6 +555,14 @@ fn write_variants(
             "Не удалось сохранить файл".into(),
         )
     })?;
+    write_variants_in(&dir, photo_id, img)
+}
+
+fn write_variants_in(
+    dir: &std::path::Path,
+    photo_id: i64,
+    img: &DynamicImage,
+) -> Result<(), (StatusCode, String)> {
     for edge in EDGES {
         let (width, height) = img.dimensions();
         let scaled = if width.max(height) > edge {
@@ -493,18 +570,17 @@ fn write_variants(
         } else {
             img.clone()
         };
-        let rgba = scaled.to_rgba8();
+        let rgb = scaled.to_rgb8();
         let mut bytes = Vec::new();
-        WebPEncoder::new_lossless(&mut bytes)
-            .encode(rgba.as_raw(), rgba.width(), rgba.height(), ExtendedColorType::Rgba8)
+        JpegEncoder::new_with_quality(&mut bytes, JPEG_QUALITY)
+            .encode(rgb.as_raw(), rgb.width(), rgb.height(), ExtendedColorType::Rgb8)
             .map_err(|_| {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Не удалось сохранить файл".into(),
                 )
             })?;
-        let path = dir.join(format!("{photo_id}-{edge}.webp"));
-        std::fs::write(&path, bytes).map_err(|_| {
+        std::fs::write(variant_path(dir, photo_id, edge, "jpg"), bytes).map_err(|_| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Не удалось сохранить файл".into(),
