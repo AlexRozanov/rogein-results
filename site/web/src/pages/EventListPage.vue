@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import PageLoading from "../components/PageLoading.vue";
 import StartRow from "../components/StartRow.vue";
-import { monthKey, monthTitle } from "../startDate";
+import { monthKey, monthTitle, orderedBounds } from "../startDate";
 
 type EventListItem = {
   slug: string;
@@ -30,6 +30,8 @@ const loading = ref(true);
 const kind = computed(() => String(route.query.kind ?? ""));
 const from = computed(() => String(route.query.from ?? ""));
 const to = computed(() => String(route.query.to ?? ""));
+const shownFrom = ref(from.value);
+const shownTo = ref(to.value);
 const pageNo = computed(() => Math.max(1, Number(route.query.page ?? 1) || 1));
 const groups = computed(() => {
   const buckets = new Map<string, EventListItem[]>();
@@ -50,6 +52,21 @@ const pageCount = computed(() => {
   if (!page.value) return 1;
   return Math.max(1, Math.ceil(page.value.total / page.value.per_page));
 });
+
+function showDates(next: { from: string; to: string }) {
+  shownFrom.value = next.from;
+  shownTo.value = next.to;
+}
+
+function onDate(bound: "from" | "to", event: Event) {
+  const input = event.target as HTMLInputElement;
+  const next = orderedBounds(
+    bound === "from" ? input.value : shownFrom.value,
+    bound === "to" ? input.value : shownTo.value,
+  );
+  showDates(next);
+  setQuery({ ...next, page: 1 });
+}
 
 function setQuery(patch: Record<string, string | number | undefined>) {
   const next = { ...route.query, ...patch };
@@ -81,6 +98,17 @@ async function load() {
     loading.value = false;
   }
 }
+
+watch(
+  () => [from.value, to.value],
+  () => {
+    const next = orderedBounds(from.value, to.value);
+    showDates(next);
+    if (next.from === from.value && next.to === to.value) return;
+    setQuery(next);
+  },
+  { immediate: true },
+);
 
 watch(
   () => [route.query.kind, route.query.from, route.query.to, route.query.page],
@@ -124,16 +152,18 @@ onMounted(load);
         class="chip chip-date"
         type="date"
         aria-label="Дата с"
-        :value="from"
-        @change="setQuery({ from: ($event.target as HTMLInputElement).value, page: 1 })"
+        :key="`from-${shownFrom}`"
+        :value="shownFrom"
+        @change="onDate('from', $event)"
       />
       <span class="filters-dates-dash" aria-hidden="true">—</span>
       <input
         class="chip chip-date"
         type="date"
         aria-label="Дата по"
-        :value="to"
-        @change="setQuery({ to: ($event.target as HTMLInputElement).value, page: 1 })"
+        :key="`to-${shownTo}`"
+        :value="shownTo"
+        @change="onDate('to', $event)"
       />
     </div>
   </div>

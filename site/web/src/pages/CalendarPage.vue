@@ -4,7 +4,17 @@ import { useRoute, useRouter } from "vue-router";
 import { richTextHtml } from "../bulletin";
 import PageLoading from "../components/PageLoading.vue";
 import StartRow from "../components/StartRow.vue";
-import { isPastDate, monthKey, monthTitle } from "../startDate";
+import {
+  applyCalendarRange,
+  dayBefore,
+  isPastDate,
+  monthKey,
+  monthTitle,
+  normalizeCalendarRange,
+  todayIso,
+  type CalendarPeriod,
+  type CalendarRange,
+} from "../startDate";
 
 type CalendarItem = {
   slug: string;
@@ -32,13 +42,15 @@ const items = ref<CalendarItem[]>([]);
 const error = ref("");
 const loading = ref(true);
 
-const period = computed(() => {
+const period = computed((): CalendarPeriod => {
   const value = String(route.query.period ?? "upcoming");
-  return PERIODS.some((item) => item.id === value) ? value : "upcoming";
+  return PERIODS.some((item) => item.id === value) ? (value as CalendarPeriod) : "upcoming";
 });
 const kind = computed(() => String(route.query.kind ?? ""));
 const from = computed(() => String(route.query.from ?? ""));
 const to = computed(() => String(route.query.to ?? ""));
+const shownFrom = ref(from.value);
+const shownTo = ref(to.value);
 
 const groups = computed(() => {
   const buckets = new Map<string, CalendarItem[]>();
@@ -55,14 +67,54 @@ const groups = computed(() => {
   }));
 });
 
-function setQuery(patch: Record<string, string | undefined>) {
-  const next: Record<string, string> = {};
-  const source = { ...route.query, ...patch };
-  for (const [key, value] of Object.entries(source)) {
-    if (typeof value === "string" && value) next[key] = value;
+function rangeNow(): CalendarRange {
+  return { period: period.value, from: from.value, to: to.value };
+}
+
+function writeRange(next: CalendarRange) {
+  const query: Record<string, string> = {};
+  for (const [key, value] of Object.entries(route.query)) {
+    if (key === "period" || key === "from" || key === "to") continue;
+    if (typeof value === "string" && value) query[key] = value;
   }
-  if (next.period === "upcoming") delete next.period;
-  router.replace({ query: next });
+  if (next.period !== "upcoming") query.period = next.period;
+  if (next.from) query.from = next.from;
+  if (next.to) query.to = next.to;
+  const unchanged =
+    String(route.query.period ?? "") === (query.period ?? "") &&
+    String(route.query.from ?? "") === (query.from ?? "") &&
+    String(route.query.to ?? "") === (query.to ?? "");
+  if (unchanged) return;
+  router.replace({ query });
+}
+
+function publish(next: CalendarRange) {
+  shownFrom.value = next.from;
+  shownTo.value = next.to;
+  writeRange(next);
+}
+
+function setPeriod(next: CalendarPeriod) {
+  publish(applyCalendarRange(rangeNow(), { period: next }));
+}
+
+function setKind(value: string) {
+  const query: Record<string, string> = {};
+  for (const [key, raw] of Object.entries(route.query)) {
+    if (typeof raw === "string" && raw) query[key] = raw;
+  }
+  if (value) query.kind = value;
+  else delete query.kind;
+  router.replace({ query });
+}
+
+const today = computed(() => todayIso());
+const dateMin = computed(() => (period.value === "upcoming" ? today.value : undefined));
+const dateMax = computed(() => (period.value === "past" ? dayBefore(today.value) : undefined));
+
+function onDate(bound: "from" | "to", event: Event) {
+  const input = event.target as HTMLInputElement;
+  publish(applyCalendarRange(rangeNow(), { [bound]: input.value }));
 }
 
 function meta(item: CalendarItem): string {
@@ -78,7 +130,7 @@ function side(item: CalendarItem): { text: string; tone: "go" | "quiet"; href?: 
     return { text: "Регистрация", tone: "go", href: item.registration_url };
   }
   if (!past && !item.has_protocol) {
-    return { text: "Запись позже", tone: "quiet" };
+    return { text: "Регистрация позже", tone: "quiet" };
   }
   if (item.has_protocol) {
     return { text: "Результаты", tone: "go" };
@@ -106,6 +158,17 @@ async function load() {
   }
 }
 
+watch(
+  () => [period.value, from.value, to.value],
+  () => {
+    const next = normalizeCalendarRange(rangeNow());
+    shownFrom.value = next.from;
+    shownTo.value = next.to;
+    writeRange(next);
+  },
+  { immediate: true },
+);
+
 watch(() => [route.query.period, route.query.kind, route.query.from, route.query.to], load, {
   immediate: true,
 });
@@ -121,20 +184,20 @@ watch(() => [route.query.period, route.query.kind, route.query.from, route.query
         class="chip"
         :class="{ 'is-on': period === item.id }"
         type="button"
-        @click="setQuery({ period: item.id })"
+        @click="setPeriod(item.id)"
       >
         {{ item.label }}
       </button>
     </div>
     <div class="chip-row" role="group" aria-label="Вид">
-      <button class="chip" :class="{ 'is-on': kind === '' }" type="button" @click="setQuery({ kind: '' })">
+      <button class="chip" :class="{ 'is-on': kind === '' }" type="button" @click="setKind('')">
         Все
       </button>
       <button
         class="chip"
         :class="{ 'is-on': kind === 'orient' }"
         type="button"
-        @click="setQuery({ kind: 'orient' })"
+        @click="setKind('orient')"
       >
         Ориентирование
       </button>
@@ -142,26 +205,32 @@ watch(() => [route.query.period, route.query.kind, route.query.from, route.query
         class="chip"
         :class="{ 'is-on': kind === 'rogaine' }"
         type="button"
-        @click="setQuery({ kind: 'rogaine' })"
+        @click="setKind('rogaine')"
       >
         Рогейн
       </button>
     </div>
     <div class="chip-row filters-dates">
       <input
+        :key="`from-${shownFrom}`"
         class="chip chip-date"
         type="date"
         aria-label="Дата с"
-        :value="from"
-        @change="setQuery({ from: ($event.target as HTMLInputElement).value })"
+        :value="shownFrom"
+        :min="dateMin"
+        :max="dateMax"
+        @change="onDate('from', $event)"
       />
       <span class="filters-dates-dash" aria-hidden="true">—</span>
       <input
+        :key="`to-${shownTo}`"
         class="chip chip-date"
         type="date"
         aria-label="Дата по"
-        :value="to"
-        @change="setQuery({ to: ($event.target as HTMLInputElement).value })"
+        :value="shownTo"
+        :min="dateMin"
+        :max="dateMax"
+        @change="onDate('to', $event)"
       />
     </div>
   </div>
