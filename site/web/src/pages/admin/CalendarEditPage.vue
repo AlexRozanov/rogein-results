@@ -56,6 +56,7 @@ const photos = ref<StartPhoto[]>([]);
 const photoBusy = ref(false);
 const photoDrop = ref(false);
 let photoDragDepth = 0;
+let photoPasteHandled = false;
 
 const generatedSlug = computed(() =>
   buildEventSlug(competitionDate.value, title.value),
@@ -283,11 +284,47 @@ function onPhotoDrop(event: DragEvent) {
 function onWindowPaste(event: ClipboardEvent) {
   if (!upcomingId.value || photoBusy.value) return;
   const target = event.target as HTMLElement | null;
-  if (target?.closest("input, textarea, select, [contenteditable='true'], .ProseMirror")) return;
+  if (isTextPasteTarget(target)) return;
   const files = filesFromClipboard(event.clipboardData);
   if (!files.length) return;
+  photoPasteHandled = true;
   event.preventDefault();
   void uploadPhotoFiles(files);
+}
+
+function isTextPasteTarget(target: HTMLElement | null): boolean {
+  return Boolean(
+    target?.closest("input, textarea, select, [contenteditable='true'], .ProseMirror"),
+  );
+}
+
+async function filesFromSystemClipboard(): Promise<File[]> {
+  if (!navigator.clipboard?.read) return [];
+  const items = await navigator.clipboard.read();
+  const files: File[] = [];
+  for (const item of items) {
+    const type = item.types.find((entry) => entry.startsWith("image/"));
+    if (!type) continue;
+    const blob = await item.getType(type);
+    const ext = type === "image/jpeg" ? "jpg" : type.slice("image/".length);
+    files.push(new File([blob], `paste.${ext || "png"}`, { type }));
+  }
+  return files;
+}
+
+function onPhotoPasteKey(event: KeyboardEvent) {
+  if (!upcomingId.value || photoBusy.value) return;
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "v" || event.repeat) return;
+  if (isTextPasteTarget(event.target as HTMLElement | null)) return;
+  photoPasteHandled = false;
+  window.setTimeout(() => {
+    if (photoPasteHandled || photoBusy.value) return;
+    void filesFromSystemClipboard()
+      .then((files) => {
+        if (files.length) return uploadPhotoFiles(files);
+      })
+      .catch(() => undefined);
+  }, 0);
 }
 
 async function makeCover(photoId: number) {
@@ -303,9 +340,15 @@ async function removePhoto(photoId: number) {
   const id = upcomingId.value;
   if (!id) return;
   if (!window.confirm("Удалить фотографию?")) return;
-  photos.value = await api<StartPhoto[]>(`/api/admin/upcoming/${id}/photos/${photoId}`, {
-    method: "DELETE",
-  });
+  error.value = "";
+  try {
+    photos.value = await api<StartPhoto[]>(`/api/admin/upcoming/${id}/photos/${photoId}`, {
+      method: "DELETE",
+    });
+    saved.value = "Фотография удалена.";
+  } catch (e) {
+    error.value = String(e).replace(/^Error:\s*/, "");
+  }
 }
 
 async function onInitBulletin() {
@@ -423,11 +466,13 @@ async function onBulletinSave(payload: Bulletin) {
 }
 
 onMounted(() => {
-  window.addEventListener("paste", onWindowPaste);
+  document.addEventListener("paste", onWindowPaste, true);
+  document.addEventListener("keydown", onPhotoPasteKey, true);
   void load();
 });
 onBeforeUnmount(() => {
-  window.removeEventListener("paste", onWindowPaste);
+  document.removeEventListener("paste", onWindowPaste, true);
+  document.removeEventListener("keydown", onPhotoPasteKey, true);
 });
 </script>
 
