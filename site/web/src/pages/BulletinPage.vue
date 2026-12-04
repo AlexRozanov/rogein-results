@@ -52,7 +52,9 @@ onMounted(async () => {
         :date="item.competition_date"
         :slug="item.slug"
         :protocol-missing="isPastDate(item.competition_date)"
-      />
+      >
+        <StartGallery :photos="item.photos ?? []" />
+      </BulletinView>
     </template>
     <section v-else class="bulletin-pending">
       <p class="kind-pill">{{ sportKindLabel(item.sport_kind) }}</p>
@@ -69,10 +71,10 @@ onMounted(async () => {
       <p v-if="!isPastDate(item.competition_date)" class="bulletin-pending-note">
         Информационный бюллетень появится ближе к старту.
       </p>
+      <StartGallery :photos="item.photos ?? []" />
       <p class="back-link">
         <router-link to="/calendar">← К календарю</router-link>
       </p>
     </section>
-    <StartGallery :photos="item.photos ?? []" />
   </template>
 </template>

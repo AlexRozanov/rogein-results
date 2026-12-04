@@ -489,6 +489,8 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
+    <slot />
+
     <section v-if="showProgram" class="bulletin-section">
       <h2>Дата, место и программа</h2>
 

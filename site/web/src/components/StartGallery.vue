@@ -55,36 +55,46 @@ watch(
 </script>
 
 <template>
-  <div v-if="photos.length" class="start-gallery">
-    <button
-      v-for="(photo, index) in photos"
-      :key="photo.id"
-      type="button"
-      @click="show(index)"
-    >
-      <img :src="photo.w1280" :srcset="`${photo.w640} 640w, ${photo.w1280} 1280w`" alt="" />
-    </button>
-  </div>
-  <div v-if="open != null" class="lightbox" @click.self="close">
-    <button class="lightbox-close" type="button" aria-label="Закрыть" @click="close">×</button>
-    <button
-      v-if="photos.length > 1"
-      class="lightbox-nav is-prev"
-      type="button"
-      aria-label="Предыдущая"
-      @click="step(-1)"
-    >
-      ‹
-    </button>
-    <img :src="photos[open].w1920" alt="" />
-    <button
-      v-if="photos.length > 1"
-      class="lightbox-nav is-next"
-      type="button"
-      aria-label="Следующая"
-      @click="step(1)"
-    >
-      ›
-    </button>
-  </div>
+  <section v-if="photos.length" class="start-gallery" :class="{ 'is-single': photos.length === 1 }">
+    <h2>Фотографии</h2>
+    <div class="start-gallery-grid">
+      <button
+        v-for="(photo, index) in photos"
+        :key="photo.id"
+        type="button"
+        @click="show(index)"
+      >
+        <img
+          :src="photo.w640"
+          :srcset="`${photo.w640} 640w, ${photo.w1280} 1280w`"
+          :sizes="photos.length === 1 ? '(min-width: 900px) 800px, 100vw' : '(min-width: 900px) 400px, 50vw'"
+          alt=""
+        />
+      </button>
+    </div>
+  </section>
+  <Teleport to="body">
+    <div v-if="open != null" class="lightbox" @click.self="close">
+      <button class="lightbox-close" type="button" aria-label="Закрыть" @click="close">×</button>
+      <button
+        v-if="photos.length > 1"
+        class="lightbox-nav is-prev"
+        type="button"
+        aria-label="Предыдущая"
+        @click="step(-1)"
+      >
+        ‹
+      </button>
+      <img :src="photos[open].w1280" alt="" />
+      <button
+        v-if="photos.length > 1"
+        class="lightbox-nav is-next"
+        type="button"
+        aria-label="Следующая"
+        @click="step(1)"
+      >
+        ›
+      </button>
+    </div>
+  </Teleport>
 </template>

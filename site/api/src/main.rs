@@ -160,6 +160,10 @@ async fn serve() -> anyhow::Result<()> {
 
     std::fs::create_dir_all(&media_dir).context("create media dir")?;
     std::fs::create_dir_all(&android_app_dir).context("create android-app dir")?;
+    let converted = start_photos::recompress_existing_photos(&media_dir);
+    if converted > 0 {
+        tracing::info!("start photos recompressed to jpeg: {converted}");
+    }
 
     let pool = connect_pool().await?;
     help::ensure_seed(&pool)
@@ -387,7 +391,7 @@ async fn list_events(
             sport_kind,
             (SELECT COUNT(*) FROM participants p WHERE p.event_id = e.id) AS participant_count,
             (
-                SELECT '/media/starts/' || u.id || '/' || sp.id || '-640.webp'
+                SELECT '/media/starts/' || u.id || '/' || sp.id || '-640.jpg'
                 FROM upcoming_events u
                 JOIN start_photos sp ON sp.upcoming_id = u.id AND sp.is_cover
                 WHERE u.published_event_id = e.id
