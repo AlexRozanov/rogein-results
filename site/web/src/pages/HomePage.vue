@@ -68,7 +68,7 @@ onMounted(async () => {
   <PageLoading v-else-if="loading" label="Загрузка…" />
   <template v-else>
     <section v-if="hero" class="home-hero" :class="{ 'has-photos': photos.length }">
-      <StartGallery v-if="photos.length" bare hero :photos="photos" />
+      <StartGallery v-if="photos.length" bare :photos="photos" />
       <div v-else class="home-hero-date">
         <span class="home-hero-day">{{ dateParts(hero.competition_date).day }}</span>
         <span>{{ dateParts(hero.competition_date).rest }}</span>
@@ -101,8 +101,9 @@ onMounted(async () => {
     </section>
 
     <section v-if="nextStarts.length" class="home-next">
-      <h2>Следующие старты</h2>
-      <router-link class="home-more" to="/calendar">Смотреть все старты</router-link>
+      <h2>
+        <router-link class="section-title-link" to="/calendar">Следующие старты</router-link>
+      </h2>
       <div class="home-tiles">
         <router-link
           v-for="item in nextStarts"
@@ -123,9 +124,6 @@ onMounted(async () => {
         </router-link>
       </div>
     </section>
-    <p v-else-if="hero" class="home-more-row">
-      <router-link class="home-more" to="/calendar">Смотреть все старты</router-link>
-    </p>
 
     <section class="content-section">
       <h2>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 export type StartPhoto = {
   id: number;
@@ -13,10 +13,17 @@ const props = withDefaults(
   defineProps<{
     photos: StartPhoto[];
     bare?: boolean;
-    hero?: boolean;
   }>(),
-  { bare: false, hero: false },
+  { bare: false },
 );
+
+const photoSizes = computed(() => {
+  const count = props.photos.length;
+  if (count <= 1) return "(min-width: 900px) 1200px, 100vw";
+  if (count === 2) return "(min-width: 520px) 50vw, 100vw";
+  if (count === 3) return "(min-width: 760px) 34vw, (min-width: 520px) 50vw, 100vw";
+  return "(min-width: 1040px) 25vw, (min-width: 760px) 34vw, (min-width: 520px) 50vw, 100vw";
+});
 
 const open = ref<number | null>(null);
 const scroller = ref<HTMLElement | null>(null);
@@ -122,7 +129,13 @@ watch(
   <section
     v-if="photos.length"
     class="start-gallery"
-    :class="{ 'is-single': photos.length === 1, 'is-bare': bare, 'is-hero': hero }"
+    :class="{
+      'is-single': photos.length === 1,
+      'is-bare': bare,
+      'is-count-2': photos.length === 2,
+      'is-count-3': photos.length === 3,
+      'is-count-more': photos.length > 3,
+    }"
   >
     <h2 v-if="!bare">Фотографии</h2>
     <div class="start-gallery-frame">
@@ -149,7 +162,7 @@ watch(
           <img
             :src="photo.w640"
             :srcset="`${photo.w640} 640w, ${photo.w1280} 1280w`"
-            sizes="(min-width: 900px) 280px, (min-width: 560px) 46vw, 92vw"
+            :sizes="photoSizes"
             alt=""
           />
         </button>
