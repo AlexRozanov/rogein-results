@@ -433,6 +433,7 @@ pub async fn delete_upcoming(
         return Err((StatusCode::NOT_FOUND, "Старт не найден".into()));
     }
     let _ = std::fs::remove_dir_all(bulletin_dir(&state.media_dir, id));
+    let _ = std::fs::remove_dir_all(state.media_dir.join("starts").join(id.to_string()));
     audit(
         &state.pool,
         user.id,

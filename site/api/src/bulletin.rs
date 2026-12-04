@@ -7,6 +7,8 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json as SqlJson;
 
+use crate::models::StartPhotoPublic;
+use crate::start_photos;
 use crate::{internal, AppState};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -147,10 +149,24 @@ fn sanitize_http_url(raw: &str) -> String {
     }
 }
 
+#[derive(Debug, Serialize)]
+pub struct PublicUpcomingView {
+    pub slug: String,
+    pub title: String,
+    pub competition_date: Option<NaiveDate>,
+    pub sport_kind: String,
+    pub status: String,
+    pub summary: String,
+    pub bulletin_ready: bool,
+    pub bulletin: Bulletin,
+    pub photos: Vec<StartPhotoPublic>,
+}
+
 pub async fn get_public_upcoming(
     State(state): State<Arc<AppState>>,
     Path(slug): Path<String>,
-) -> Result<Json<PublicUpcoming>, (StatusCode, String)> {
+) -> Result<Json<PublicUpcomingView>, (StatusCode, String)> {
+    let slug = slug.trim();
     let row = sqlx::query_as::<_, PublicUpcoming>(
         r#"
         SELECT slug, title, competition_date, sport_kind, status, summary,
@@ -161,10 +177,37 @@ pub async fn get_public_upcoming(
           AND published_event_id IS NULL
         "#,
     )
-    .bind(slug.trim())
+    .bind(slug)
     .fetch_optional(&state.pool)
     .await
     .map_err(internal)?
     .ok_or((StatusCode::NOT_FOUND, "Старт не найден".into()))?;
-    Ok(Json(row))
+    let upcoming_id: Option<i64> = sqlx::query_scalar(
+        r#"
+        SELECT id
+        FROM upcoming_events
+        WHERE slug = $1
+          AND status = 'announced'
+          AND published_event_id IS NULL
+        "#,
+    )
+    .bind(slug)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(internal)?;
+    let photos = match upcoming_id {
+        Some(id) => start_photos::list_photos(&state.pool, id).await?,
+        None => Vec::new(),
+    };
+    Ok(Json(PublicUpcomingView {
+        slug: row.slug,
+        title: row.title,
+        competition_date: row.competition_date,
+        sport_kind: row.sport_kind,
+        status: row.status,
+        summary: row.summary,
+        bulletin_ready: row.bulletin_ready,
+        bulletin: row.bulletin.0,
+        photos,
+    }))
 }

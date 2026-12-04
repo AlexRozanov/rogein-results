@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { sportKindLabel } from "../content/site";
 import { isPublishedGone, replaceWithPublished } from "../liveToPublished";
 import PageLoading from "../components/PageLoading.vue";
+import StartGallery, { type StartPhoto } from "../components/StartGallery.vue";
 import {
   buildSplitCells,
   inferCourseCps,
@@ -66,6 +67,7 @@ type EventDetail = {
   published_at?: string;
   award_groups: AwardGroup[];
   results: ResultRow[];
+  photos?: StartPhoto[];
 };
 
 const route = useRoute();
@@ -780,6 +782,7 @@ onBeforeUnmount(() => {
         · обновлено {{ updatedLabel }}{{ liveConnected ? "" : " · ожидание связи" }}
       </template>
     </p>
+    <StartGallery v-if="!isLive" :photos="event.photos ?? []" />
     <p v-if="awaitingResults" class="muted awaiting-results">{{ awaitingResultsText }}</p>
 
     <label v-if="isOrient && !awaitingResults" class="splits-toggle" :class="{ 'is-on': showSplits }">

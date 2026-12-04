@@ -13,6 +13,7 @@ import { buildEventSlug } from "../../eventSlug";
 import AdminIcon from "../../components/AdminIcon.vue";
 import BulletinView from "../../components/BulletinView.vue";
 import PageLoading from "../../components/PageLoading.vue";
+import type { StartPhoto } from "../../components/StartGallery.vue";
 
 type AdminUpcoming = {
   id: number;
@@ -51,6 +52,8 @@ const savingBulletin = ref(false);
 const bulletinBusy = ref(false);
 const slugTouched = ref(false);
 const previewMode = ref(false);
+const photos = ref<StartPhoto[]>([]);
+const photoBusy = ref(false);
 
 const generatedSlug = computed(() =>
   buildEventSlug(competitionDate.value, title.value),
@@ -149,7 +152,7 @@ async function load() {
     const id = String(route.params.id);
     const item = await api<AdminUpcoming>(`/api/admin/upcoming/${id}`);
     applyItem(item);
-    await loadCopySources();
+    await Promise.all([loadCopySources(), loadPhotos()]);
   } catch (e) {
     error.value = String(e).replace(/^Error:\s*/, "");
   } finally {
@@ -186,6 +189,63 @@ async function onSubmitMeta() {
   } finally {
     pending.value = false;
   }
+}
+
+async function loadPhotos() {
+  const id = upcomingId.value;
+  if (!id) {
+    photos.value = [];
+    return;
+  }
+  photos.value = await api<StartPhoto[]>(`/api/admin/upcoming/${id}/photos`);
+}
+
+async function onPhotoFiles(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const files = [...(input.files ?? [])];
+  input.value = "";
+  const id = upcomingId.value;
+  if (!id || !files.length) return;
+  photoBusy.value = true;
+  error.value = "";
+  saved.value = "";
+  try {
+    for (const file of files) {
+      const body = new FormData();
+      body.append("file", file);
+      const res = await fetch(`/api/admin/upcoming/${id}/photos`, {
+        method: "POST",
+        credentials: "include",
+        body,
+      });
+      const text = await res.text();
+      if (!res.ok) throw new Error(text || res.statusText);
+      photos.value = JSON.parse(text) as StartPhoto[];
+    }
+    saved.value = "Фотографии сохранены.";
+  } catch (e) {
+    error.value = String(e).replace(/^Error:\s*/, "");
+  } finally {
+    photoBusy.value = false;
+  }
+}
+
+async function makeCover(photoId: number) {
+  const id = upcomingId.value;
+  if (!id) return;
+  photos.value = await api<StartPhoto[]>(
+    `/api/admin/upcoming/${id}/photos/${photoId}/cover`,
+    { method: "POST" },
+  );
+}
+
+async function removePhoto(photoId: number) {
+  const id = upcomingId.value;
+  if (!id) return;
+  if (!window.confirm("Удалить фотографию?")) return;
+  photos.value = await api<StartPhoto[]>(`/api/admin/upcoming/${id}/photos/${photoId}`, {
+    method: "DELETE",
+  });
 }
 
 async function onInitBulletin() {
@@ -406,6 +466,44 @@ onMounted(load);
         </button>
       </div>
     </form>
+
+    <section v-if="!loading" class="card admin-form admin-form-wide">
+      <h2 class="admin-block-title">Фотографии</h2>
+      <p v-if="!upcomingId" class="muted">Сначала сохраните старт, затем можно загрузить фотографии.</p>
+      <template v-else>
+        <p class="muted">
+          Первая фотография становится обложкой календаря. Остальные видны на странице старта.
+          Исходный файл не публикуется: на сайт попадают копии 640, 1280 и 1920 по длинной стороне.
+        </p>
+        <label class="btn">
+          {{ photoBusy ? "Загружаем…" : "Добавить фото" }}
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            multiple
+            hidden
+            :disabled="photoBusy"
+            @change="onPhotoFiles"
+          />
+        </label>
+        <div v-if="photos.length" class="admin-photos">
+          <figure
+            v-for="photo in photos"
+            :key="photo.id"
+            class="admin-photo"
+            :class="{ 'is-cover': photo.cover }"
+          >
+            <img :src="photo.w640" alt="" />
+            <figcaption>
+              <button class="btn" type="button" :disabled="photo.cover" @click="makeCover(photo.id)">
+                {{ photo.cover ? "Обложка" : "Сделать обложкой" }}
+              </button>
+              <button class="btn" type="button" @click="removePhoto(photo.id)">Удалить</button>
+            </figcaption>
+          </figure>
+        </div>
+      </template>
+    </section>
 
     <section v-if="!loading" class="bulletin-preview">
       <div class="bulletin-preview-head">

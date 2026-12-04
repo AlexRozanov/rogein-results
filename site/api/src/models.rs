@@ -17,6 +17,16 @@ pub struct EventListItem {
     pub published_at: DateTime<Utc>,
     pub sport_kind: String,
     pub participant_count: i64,
+    pub cover_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StartPhotoPublic {
+    pub id: i64,
+    pub cover: bool,
+    pub w640: String,
+    pub w1280: String,
+    pub w1920: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -118,6 +128,7 @@ pub struct EventDetail {
     pub revision: i64,
     pub award_groups: Vec<AwardGroupPublic>,
     pub results: Vec<ResultPublic>,
+    pub photos: Vec<StartPhotoPublic>,
 }
 
 pub fn sort_results_keeping_teams(rows: &mut [ResultPublic]) {

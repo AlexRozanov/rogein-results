@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { sportKindLabel } from "../content/site";
 import PageLoading from "../components/PageLoading.vue";
+import StartRow from "../components/StartRow.vue";
+import { monthKey, monthTitle } from "../startDate";
 
 type EventListItem = {
   slug: string;
@@ -10,6 +11,7 @@ type EventListItem = {
   competition_date: string | null;
   sport_kind: string;
   participant_count: number;
+  cover_url?: string | null;
 };
 
 type EventListPage = {
@@ -29,6 +31,21 @@ const kind = computed(() => String(route.query.kind ?? ""));
 const from = computed(() => String(route.query.from ?? ""));
 const to = computed(() => String(route.query.to ?? ""));
 const pageNo = computed(() => Math.max(1, Number(route.query.page ?? 1) || 1));
+const groups = computed(() => {
+  const buckets = new Map<string, EventListItem[]>();
+  for (const item of page.value?.items ?? []) {
+    const key = monthKey(item.competition_date);
+    const list = buckets.get(key) ?? [];
+    list.push(item);
+    buckets.set(key, list);
+  }
+  return [...buckets.entries()].map(([key, rows]) => ({
+    key,
+    title: monthTitle(key),
+    rows,
+  }));
+});
+
 const pageCount = computed(() => {
   if (!page.value) return 1;
   return Math.max(1, Math.ceil(page.value.total / page.value.per_page));
@@ -75,50 +92,71 @@ onMounted(load);
 
 <template>
   <h1>Результаты</h1>
-    <form class="filters" @submit.prevent>
-    <label>
-      Тип
-      <select :value="kind" @change="setQuery({ kind: ($event.target as HTMLSelectElement).value, page: 1 })">
-        <option value="">все</option>
-        <option value="rogaine">рогейн</option>
-        <option value="orient">ориентирование</option>
-      </select>
-    </label>
-    <label>
-      С
+  <div class="filters">
+    <div class="chip-row" role="group" aria-label="Вид">
+      <button
+        class="chip"
+        :class="{ 'is-on': kind === '' }"
+        type="button"
+        @click="setQuery({ kind: '', page: 1 })"
+      >
+        Все
+      </button>
+      <button
+        class="chip"
+        :class="{ 'is-on': kind === 'orient' }"
+        type="button"
+        @click="setQuery({ kind: 'orient', page: 1 })"
+      >
+        Ориентирование
+      </button>
+      <button
+        class="chip"
+        :class="{ 'is-on': kind === 'rogaine' }"
+        type="button"
+        @click="setQuery({ kind: 'rogaine', page: 1 })"
+      >
+        Рогейн
+      </button>
+    </div>
+    <div class="chip-row filters-dates">
       <input
+        class="chip chip-date"
         type="date"
+        aria-label="Дата с"
         :value="from"
         @change="setQuery({ from: ($event.target as HTMLInputElement).value, page: 1 })"
       />
-    </label>
-    <label>
-      По
+      <span class="filters-dates-dash" aria-hidden="true">—</span>
       <input
+        class="chip chip-date"
         type="date"
+        aria-label="Дата по"
         :value="to"
         @change="setQuery({ to: ($event.target as HTMLInputElement).value, page: 1 })"
       />
-    </label>
-  </form>
+    </div>
+  </div>
 
   <p v-if="error" class="err">{{ error }}</p>
   <PageLoading v-else-if="loading" label="Загрузка списка стартов…" />
   <p v-else-if="page && !page.items.length" class="muted">Нет стартов по выбранным фильтрам.</p>
-  <div v-else-if="page" class="event-list">
-    <router-link
-      v-for="event in page.items"
-      :key="event.slug"
-      class="card event-link"
-      :to="`/events/${event.slug}`"
-    >
-      <p class="kind-pill">{{ sportKindLabel(event.sport_kind) }}</p>
-      <h2>{{ event.title }}</h2>
-      <p class="muted">
-        {{ event.competition_date || "дата не указана" }}
-        · участников {{ event.participant_count }}
-      </p>
-    </router-link>
+  <div v-else-if="page" class="start-months">
+    <section v-for="group in groups" :key="group.key || 'undated'">
+      <h2 class="start-month">{{ group.title }}</h2>
+      <div class="start-list">
+        <StartRow
+          v-for="event in group.rows"
+          :key="event.slug"
+          :to="`/events/${event.slug}`"
+          :title="event.title"
+          :date="event.competition_date"
+          :sport-kind="event.sport_kind"
+          :cover-url="event.cover_url"
+          :meta="`участников ${event.participant_count}`"
+        />
+      </div>
+    </section>
   </div>
 
   <nav v-if="page && page.total > page.per_page" class="pager" aria-label="Страницы">

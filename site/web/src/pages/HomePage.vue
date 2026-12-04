@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { sportKindLabel } from "../content/site";
 import PageLoading from "../components/PageLoading.vue";
+import StartRow from "../components/StartRow.vue";
 
 type EventListItem = {
   slug: string;
@@ -9,6 +9,7 @@ type EventListItem = {
   competition_date: string | null;
   sport_kind: string;
   participant_count: number;
+  cover_url?: string | null;
 };
 
 const latest = ref<EventListItem[]>([]);
@@ -39,20 +40,17 @@ onMounted(async () => {
       <router-link class="section-title-link" to="/results">Последние результаты</router-link>
     </h1>
     <p v-if="!latest.length" class="muted">Пока нет опубликованных стартов.</p>
-    <div v-else class="event-list">
-      <router-link
+    <div v-else class="start-list">
+      <StartRow
         v-for="event in latest"
         :key="event.slug"
-        class="card event-link"
         :to="`/events/${event.slug}`"
-      >
-        <p class="kind-pill">{{ sportKindLabel(event.sport_kind) }}</p>
-        <h2>{{ event.title }}</h2>
-        <p class="muted">
-          {{ event.competition_date || "дата не указана" }}
-          · участников {{ event.participant_count }}
-        </p>
-      </router-link>
+        :title="event.title"
+        :date="event.competition_date"
+        :sport-kind="event.sport_kind"
+        :cover-url="event.cover_url"
+        :meta="`участников ${event.participant_count}`"
+      />
     </div>
   </section>
 </template>

@@ -9,6 +9,7 @@ mod models;
 mod password;
 mod publish;
 mod rbac;
+mod start_photos;
 mod userctl;
 mod users;
 
@@ -228,6 +229,19 @@ async fn serve() -> anyhow::Result<()> {
             "/api/admin/upcoming/{id}/bulletin-image",
             post(admin::upload_bulletin_image),
         )
+        .route(
+            "/api/admin/upcoming/{id}/photos",
+            get(start_photos::list_admin_photos).post(start_photos::upload_photo),
+        )
+        .route(
+            "/api/admin/upcoming/{id}/photos/{photo_id}/cover",
+            post(start_photos::set_cover),
+        )
+        .route(
+            "/api/admin/upcoming/{id}/photos/{photo_id}",
+            axum::routing::delete(start_photos::delete_photo),
+        )
+        .route("/api/calendar", get(start_photos::list_calendar))
         .route("/api/admin/app/version", get(admin::android_app_version))
         .route("/api/admin/app/download", get(admin::android_app_download))
         .route("/api/admin/publish-setup", get(admin::publish_setup))
@@ -371,7 +385,15 @@ async fn list_events(
             status,
             published_at,
             sport_kind,
-            (SELECT COUNT(*) FROM participants p WHERE p.event_id = e.id) AS participant_count
+            (SELECT COUNT(*) FROM participants p WHERE p.event_id = e.id) AS participant_count,
+            (
+                SELECT '/media/starts/' || u.id || '/' || sp.id || '-640.webp'
+                FROM upcoming_events u
+                JOIN start_photos sp ON sp.upcoming_id = u.id AND sp.is_cover
+                WHERE u.published_event_id = e.id
+                ORDER BY u.id DESC
+                LIMIT 1
+            ) AS cover_url
         FROM events e
         WHERE status = 'published'
           AND ($1::text IS NULL OR sport_kind = $1)
@@ -425,6 +447,9 @@ async fn get_event(
         .map_err(internal)?
         .ok_or((StatusCode::NOT_FOUND, "Event not found".into()))?;
     fill_live_map_from_pack(&state.pool, &slug, &mut event)
+        .await
+        .map_err(internal)?;
+    event.photos = start_photos::photos_for_event_slug(&state.pool, &slug)
         .await
         .map_err(internal)?;
     Ok(Json(event))
@@ -1050,6 +1075,7 @@ async fn load_upcoming_live_placeholder(
         revision: 0,
         award_groups: vec![],
         results: vec![],
+        photos: vec![],
     }))
 }
 
@@ -1110,6 +1136,7 @@ async fn load_pack_live_placeholder(
         revision: 0,
         award_groups: vec![],
         results: vec![],
+        photos: vec![],
     };
     apply_pack_map(
         &mut detail,
@@ -1215,6 +1242,7 @@ async fn load_event_detail(
         revision: event.revision,
         award_groups: groups,
         results,
+        photos: vec![],
     }))
 }
 

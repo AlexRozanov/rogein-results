@@ -29,6 +29,7 @@ const props = defineProps<{
   preview?: boolean;
   upcomingId?: number | null;
   saving?: boolean;
+  protocolMissing?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -418,6 +419,7 @@ onBeforeUnmount(() => {
               <span v-if="date" class="bulletin-pill">{{ formatDateRu(date) }}</span>
               <span v-if="bulletin.discipline" class="bulletin-pill">{{ bulletin.discipline }}</span>
               <span v-else class="bulletin-pill bulletin-pill-muted">Дисциплина</span>
+              <span v-if="protocolMissing" class="bulletin-pill is-wait">Протокола ещё нет</span>
             </div>
           </button>
 
@@ -427,6 +429,7 @@ onBeforeUnmount(() => {
             <div class="bulletin-pills">
               <span v-if="date" class="bulletin-pill">{{ formatDateRu(date) }}</span>
               <span v-if="bulletin.discipline" class="bulletin-pill">{{ bulletin.discipline }}</span>
+              <span v-if="protocolMissing" class="bulletin-pill is-wait">Протокола ещё нет</span>
             </div>
           </template>
         </div>
