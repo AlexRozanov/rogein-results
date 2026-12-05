@@ -3478,15 +3478,35 @@ th { color: #64748b; font-weight: 600; }
   background: #fff;
 }
 
+.bulletin-media > .bulletin-figure {
+  justify-self: start;
+  width: max-content;
+  max-width: 100%;
+}
+
+.bulletin-media > .bulletin-figure img {
+  width: auto;
+  max-width: 100%;
+}
+
 .bulletin-maps {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
 }
 
 .bulletin-maps .bulletin-figure {
   display: grid;
   gap: 8px;
+  width: max-content;
+  max-width: 100%;
+  justify-items: start;
+}
+
+.bulletin-maps .bulletin-figure img {
+  width: auto;
+  max-width: 100%;
 }
 
 @media (max-width: 640px) {
