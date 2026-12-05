@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { sportKindLabel } from "../content/site";
-import { settlePageTitle, startTabTitle } from "../pageTitle";
+import { protocolDescription, settlePageTitle, startTabTitle } from "../pageTitle";
 import { isPublishedGone, replaceWithPublished } from "../liveToPublished";
 import PageLoading from "../components/PageLoading.vue";
 import StartGallery, { type StartPhoto } from "../components/StartGallery.vue";
@@ -82,6 +82,12 @@ watch([event, error, loading], () => {
   if (event.value) {
     settlePageTitle(
       startTabTitle(event.value.title, event.value.competition_date, event.value.sport_kind),
+      protocolDescription(
+        event.value.title,
+        event.value.competition_date,
+        event.value.results?.length ?? 0,
+        event.value.sport_kind,
+      ),
     );
     return;
   }

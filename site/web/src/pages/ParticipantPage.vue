@@ -4,7 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import CourseMapView from "../components/CourseMapView.vue";
 import PageLoading from "../components/PageLoading.vue";
 import { isPublishedGone, replaceWithPublished } from "../liveToPublished";
-import { personTabTitle, settlePageTitle } from "../pageTitle";
+import { personPageDescription, personTabTitle, settlePageTitle } from "../pageTitle";
 import {
   parseMarkMs,
   wrapDeltaSec,
@@ -121,6 +121,12 @@ watch([person, event, error, loading], () => {
   if (person.value && event.value) {
     settlePageTitle(
       personTabTitle(
+        person.value.name,
+        event.value.title,
+        event.value.competition_date,
+        event.value.sport_kind,
+      ),
+      personPageDescription(
         person.value.name,
         event.value.title,
         event.value.competition_date,
