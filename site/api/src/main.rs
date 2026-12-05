@@ -248,6 +248,9 @@ async fn serve() -> anyhow::Result<()> {
         )
         .route("/api/calendar", get(start_photos::list_calendar))
         .route("/api/sitemap.xml", get(sitemap))
+        .route("/api/preview", get(preview_home))
+        .route("/api/preview/", get(preview_home))
+        .route("/api/preview/{*path}", get(preview_path))
         .route("/api/admin/app/version", get(admin::android_app_version))
         .route("/api/admin/app/download", get(admin::android_app_download))
         .route("/api/admin/publish-setup", get(admin::publish_setup))
@@ -318,6 +321,39 @@ async fn sitemap(
             (header::CACHE_CONTROL, "public, max-age=300"),
         ],
         xml,
+    )
+        .into_response())
+}
+
+async fn preview_home(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, (StatusCode, String)> {
+    render_preview(state, headers, "/").await
+}
+
+async fn preview_path(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(path): Path<String>,
+) -> Result<Response, (StatusCode, String)> {
+    render_preview(state, headers, &format!("/{path}")).await
+}
+
+async fn render_preview(
+    state: Arc<AppState>,
+    headers: HeaderMap,
+    path: &str,
+) -> Result<Response, (StatusCode, String)> {
+    let base = seo::base_url(&headers, &state.mail.public_base_url);
+    let card = seo::load_preview(&state.pool, path).await.map_err(internal)?;
+    let html = seo::render_preview_html(&base, &card);
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=300"),
+        ],
+        html,
     )
         .into_response())
 }
