@@ -275,7 +275,7 @@ function onMediaPaste(slot: "scheme" | "map", event: ClipboardEvent) {
   const file = imageFromClipboard(event);
   if (!file) return;
   event.preventDefault();
-  event.stopPropagation();
+  event.stopImmediatePropagation();
   void upload(slot, file);
 }
 
@@ -285,7 +285,7 @@ function onDocPaste(event: ClipboardEvent) {
   const file = imageFromClipboard(event);
   if (!file) return;
   event.preventDefault();
-  event.stopPropagation();
+  event.stopImmediatePropagation();
   void upload(slot, file);
 }
 

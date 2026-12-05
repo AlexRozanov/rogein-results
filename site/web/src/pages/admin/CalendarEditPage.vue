@@ -281,8 +281,13 @@ function onPhotoDrop(event: DragEvent) {
   void uploadPhotoFiles(imageFiles(event.dataTransfer?.files));
 }
 
+function isBulletinMediaTarget(target: EventTarget | null): boolean {
+  return Boolean((target as HTMLElement | null)?.closest?.(".bulletin-media"));
+}
+
 function onWindowPaste(event: ClipboardEvent) {
   if (!upcomingId.value || photoBusy.value) return;
+  if (isBulletinMediaTarget(event.target)) return;
   const target = event.target as HTMLElement | null;
   if (isTextPasteTarget(target)) return;
   const files = filesFromClipboard(event.clipboardData);
@@ -315,7 +320,7 @@ async function filesFromSystemClipboard(): Promise<File[]> {
 function onPhotoPasteKey(event: KeyboardEvent) {
   if (!upcomingId.value || photoBusy.value) return;
   if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "v" || event.repeat) return;
-  if (isTextPasteTarget(event.target as HTMLElement | null)) return;
+  if (isBulletinMediaTarget(event.target) || isTextPasteTarget(event.target as HTMLElement | null)) return;
   photoPasteHandled = false;
   window.setTimeout(() => {
     if (photoPasteHandled || photoBusy.value) return;
