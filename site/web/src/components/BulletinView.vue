@@ -182,13 +182,6 @@ const startHoursLine = computed(() => {
   return parts.join(" · ");
 });
 
-const mapScaleLine = computed(() => {
-  const parts: string[] = [];
-  if (bulletin.value.map_scale) parts.push(`масштаб ${bulletin.value.map_scale}`);
-  if (bulletin.value.contour) parts.push(`сечение ${bulletin.value.contour}`);
-  return parts.join(", ");
-});
-
 const courses = computed(() =>
   canEdit.value || isActive("courses")
     ? bulletin.value.courses
@@ -704,7 +697,7 @@ onBeforeUnmount(() => {
         @click="startEdit('tech_facts')"
       >
         <div
-          v-if="bulletin.time_limit_minutes || bulletin.punching || mapScaleLine || bulletin.emergency_azimuth"
+          v-if="bulletin.time_limit_minutes || bulletin.punching || bulletin.map_scale || bulletin.contour || bulletin.emergency_azimuth"
           class="bulletin-facts"
         >
           <div v-if="bulletin.time_limit_minutes" class="bulletin-fact">
@@ -715,12 +708,16 @@ onBeforeUnmount(() => {
             <span class="bulletin-fact-label">Отметка</span>
             <span>{{ bulletin.punching }}</span>
           </div>
-          <div v-if="mapScaleLine" class="bulletin-fact">
-            <span class="bulletin-fact-label">Карта</span>
-            <span>{{ mapScaleLine }}</span>
+          <div v-if="bulletin.map_scale" class="bulletin-fact">
+            <span class="bulletin-fact-label">Масштаб</span>
+            <span>{{ bulletin.map_scale }}</span>
+          </div>
+          <div v-if="bulletin.contour" class="bulletin-fact">
+            <span class="bulletin-fact-label">Сечение</span>
+            <span>{{ bulletin.contour }}</span>
           </div>
           <div v-if="bulletin.emergency_azimuth" class="bulletin-fact">
-            <span class="bulletin-fact-label">Азимут</span>
+            <span class="bulletin-fact-label">Аварийный азимут</span>
             <span>{{ bulletin.emergency_azimuth }}</span>
           </div>
         </div>
@@ -728,7 +725,7 @@ onBeforeUnmount(() => {
       </button>
 
       <div
-        v-else-if="bulletin.time_limit_minutes || bulletin.punching"
+        v-else-if="bulletin.time_limit_minutes || bulletin.punching || bulletin.map_scale || bulletin.contour || bulletin.emergency_azimuth"
         class="bulletin-facts"
       >
         <div v-if="bulletin.time_limit_minutes" class="bulletin-fact">
@@ -738,6 +735,18 @@ onBeforeUnmount(() => {
         <div v-if="bulletin.punching" class="bulletin-fact">
           <span class="bulletin-fact-label">Отметка</span>
           <span>{{ bulletin.punching }}</span>
+        </div>
+        <div v-if="bulletin.map_scale" class="bulletin-fact">
+          <span class="bulletin-fact-label">Масштаб</span>
+          <span>{{ bulletin.map_scale }}</span>
+        </div>
+        <div v-if="bulletin.contour" class="bulletin-fact">
+          <span class="bulletin-fact-label">Сечение</span>
+          <span>{{ bulletin.contour }}</span>
+        </div>
+        <div v-if="bulletin.emergency_azimuth" class="bulletin-fact">
+          <span class="bulletin-fact-label">Аварийный азимут</span>
+          <span>{{ bulletin.emergency_azimuth }}</span>
         </div>
       </div>
 
@@ -1021,13 +1030,6 @@ onBeforeUnmount(() => {
         @cancel="cancelEdit"
       />
 
-      <p
-        v-if="!canEdit && bulletin.emergency_azimuth"
-        class="bulletin-note"
-      >
-        Аварийный азимут — {{ bulletin.emergency_azimuth }}.
-      </p>
-
       <BulletinField
         v-model="bulletin.map_format"
         field="map_format"
@@ -1041,10 +1043,6 @@ onBeforeUnmount(() => {
         @confirm="confirmEdit"
         @cancel="cancelEdit"
       />
-
-      <p v-if="!canEdit && mapScaleLine" class="bulletin-note">
-        {{ mapScaleLine.charAt(0).toUpperCase() + mapScaleLine.slice(1) }}.
-      </p>
 
       <div
         v-if="canEdit || bulletin.map_urls.length"
