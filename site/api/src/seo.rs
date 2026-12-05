@@ -184,7 +184,14 @@ pub async fn load_preview(pool: &PgPool, path: &str) -> Result<PreviewCard, sqlx
     }
     if let Some(slug) = path.strip_prefix("/events/") {
         if !slug.contains('/') {
-            if let Some(card) = load_event(pool, slug).await? {
+            if let Some(card) = load_event(pool, slug, &format!("/events/{slug}"), false).await? {
+                return Ok(card);
+            }
+        }
+    }
+    if let Some(slug) = path.strip_prefix("/live/") {
+        if !slug.contains('/') {
+            if let Some(card) = load_event(pool, slug, &format!("/live/{slug}"), true).await? {
                 return Ok(card);
             }
         }
@@ -215,7 +222,11 @@ pub fn render_preview_html(base: &str, card: &PreviewCard) -> String {
 <meta property="og:url" content="{page}">
 <meta property="og:image" content="{image}">
 </head>
-<body></body>
+<body>
+<p>{title}</p>
+<p>{description}</p>
+<img src="{image}" alt="">
+</body>
 </html>
 "#,
         title = xml_escape(&card.title),
@@ -327,7 +338,12 @@ async fn load_start(pool: &PgPool, slug: &str) -> Result<Option<PreviewCard>, sq
     )))
 }
 
-async fn load_event(pool: &PgPool, slug: &str) -> Result<Option<PreviewCard>, sqlx::Error> {
+async fn load_event(
+    pool: &PgPool,
+    slug: &str,
+    path: &str,
+    include_live: bool,
+) -> Result<Option<PreviewCard>, sqlx::Error> {
     let row = sqlx::query_as::<_, (String, Option<NaiveDate>, String, i64, Option<String>)>(
         r#"
         SELECT
@@ -345,17 +361,18 @@ async fn load_event(pool: &PgPool, slug: &str) -> Result<Option<PreviewCard>, sq
             )
         FROM events e
         WHERE e.slug = $1
-          AND e.status = 'published'
+          AND (e.status = 'published' OR ($2 AND e.status = 'live'))
         "#,
     )
     .bind(slug)
+    .bind(include_live)
     .fetch_optional(pool)
     .await?;
     let Some((title, date, kind, count, image)) = row else {
         return Ok(None);
     };
     Ok(Some(card(
-        &format!("/events/{slug}"),
+        path,
         &branded(&event_head(&title, date, Some(&kind))),
         &protocol_description(&title, date, count, Some(&kind)),
         image.as_deref().unwrap_or(LOGO_PATH),
