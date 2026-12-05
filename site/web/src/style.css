@@ -3479,7 +3479,7 @@ th { color: #64748b; font-weight: 600; }
 }
 
 .bulletin-media > .bulletin-figure {
-  justify-self: start;
+  justify-self: center;
   width: max-content;
   max-width: 100%;
 }
@@ -3493,6 +3493,7 @@ th { color: #64748b; font-weight: 600; }
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
+  justify-content: center;
   gap: 12px;
 }
 
@@ -3501,7 +3502,7 @@ th { color: #64748b; font-weight: 600; }
   gap: 8px;
   width: max-content;
   max-width: 100%;
-  justify-items: start;
+  justify-items: center;
 }
 
 .bulletin-maps .bulletin-figure img {
