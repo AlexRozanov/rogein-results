@@ -159,24 +159,43 @@ function ensureMetrika(): ((...args: unknown[]) => void) | undefined {
   return host.ym;
 }
 
+function initMetrika(ym: (...args: unknown[]) => void, url: string, referrer: string) {
+  if (metrikaReady) return;
+  metrikaReady = true;
+  ym(METRIKA_ID, "init", {
+    webvisor: true,
+    clickmap: true,
+    ecommerce: "dataLayer",
+    referrer,
+    url,
+    accurateTrackBounce: true,
+    trackLinks: true,
+  });
+}
+
 registerPageHit((path, title, referer) => {
   const ym = ensureMetrika();
   if (!ym) return;
   const url = new URL(path, window.location.origin).href;
   if (!metrikaReady) {
-    metrikaReady = true;
-    ym(METRIKA_ID, "init", {
-      webvisor: true,
-      clickmap: true,
-      ecommerce: "dataLayer",
-      referrer: referer || document.referrer,
-      url,
-      accurateTrackBounce: true,
-      trackLinks: true,
-    });
+    initMetrika(ym, url, referer || document.referrer);
     return;
   }
   ym(METRIKA_ID, "hit", url, { title, referer });
+});
+
+document.addEventListener("click", (event) => {
+  if (location.pathname === "/admin" || location.pathname.startsWith("/admin/")) return;
+  const link = (event.target as Element | null)?.closest?.("a");
+  if (!link) return;
+  const label = (link.textContent || "").replace(/\s+/g, " ").trim();
+  if (label !== "Регистрация") return;
+  const href = link.getAttribute("href") || "";
+  if (!href.startsWith("http://") && !href.startsWith("https://")) return;
+  const ym = ensureMetrika();
+  if (!ym) return;
+  initMetrika(ym, location.href, document.referrer);
+  ym(METRIKA_ID, "reachGoal", "registration");
 });
 
 router.afterEach((to, from) => {
