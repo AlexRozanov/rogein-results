@@ -2,6 +2,7 @@ import { createApp } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 import App from "./App.vue";
 import { loadMe, me, meLoaded } from "./auth";
+import { beginNavigation, registerPageHit } from "./pageTitle";
 import AdminLayout from "./layouts/AdminLayout.vue";
 import SiteLayout from "./layouts/SiteLayout.vue";
 import AdminHomePage from "./pages/admin/AdminHomePage.vue";
@@ -139,7 +140,7 @@ router.beforeEach(async (to) => {
 });
 
 const METRIKA_ID = 114900236;
-let metrikaLandingCounted = false;
+let metrikaReady = false;
 
 function ensureMetrika(): ((...args: unknown[]) => void) | undefined {
   const host = window as unknown as { ym?: (...args: unknown[]) => void };
@@ -155,32 +156,34 @@ function ensureMetrika(): ((...args: unknown[]) => void) | undefined {
   script.src = src;
   const first = document.getElementsByTagName("script")[0];
   first.parentNode?.insertBefore(script, first);
-  host.ym(METRIKA_ID, "init", {
-    ssr: true,
-    webvisor: true,
-    clickmap: true,
-    ecommerce: "dataLayer",
-    referrer: document.referrer,
-    url: location.href,
-    accurateTrackBounce: true,
-    trackLinks: true,
-  });
   return host.ym;
 }
 
-router.afterEach((to, from) => {
-  if (to.path === "/admin" || to.path.startsWith("/admin/")) return;
-  const alreadyLoaded = typeof (window as Window & { ym?: unknown }).ym === "function";
+registerPageHit((path, title, referer) => {
   const ym = ensureMetrika();
   if (!ym) return;
-  if (!alreadyLoaded || !metrikaLandingCounted) {
-    metrikaLandingCounted = true;
+  const url = new URL(path, window.location.origin).href;
+  if (!metrikaReady) {
+    metrikaReady = true;
+    ym(METRIKA_ID, "init", {
+      webvisor: true,
+      clickmap: true,
+      ecommerce: "dataLayer",
+      referrer: referer || document.referrer,
+      url,
+      accurateTrackBounce: true,
+      trackLinks: true,
+    });
     return;
   }
-  ym(METRIKA_ID, "hit", new URL(to.fullPath, window.location.origin).href, {
-    title: document.title,
-    referer: new URL(from.fullPath, window.location.origin).href,
-  });
+  ym(METRIKA_ID, "hit", url, { title, referer });
+});
+
+router.afterEach((to, from) => {
+  const fromUrl = from.matched.length
+    ? new URL(from.fullPath, window.location.origin).href
+    : document.referrer;
+  beginNavigation(to, fromUrl);
 });
 
 createApp(App).use(router).mount("#app");

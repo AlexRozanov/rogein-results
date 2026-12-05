@@ -9,6 +9,7 @@ mod models;
 mod password;
 mod publish;
 mod rbac;
+mod seo;
 mod start_photos;
 mod userctl;
 mod users;
@@ -246,6 +247,7 @@ async fn serve() -> anyhow::Result<()> {
             axum::routing::delete(start_photos::delete_photo),
         )
         .route("/api/calendar", get(start_photos::list_calendar))
+        .route("/api/sitemap.xml", get(sitemap))
         .route("/api/admin/app/version", get(admin::android_app_version))
         .route("/api/admin/app/download", get(admin::android_app_download))
         .route("/api/admin/publish-setup", get(admin::publish_setup))
@@ -301,6 +303,23 @@ async fn serve() -> anyhow::Result<()> {
 
 async fn health() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "ok": true }))
+}
+
+async fn sitemap(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Response, (StatusCode, String)> {
+    let base = seo::base_url(&headers, &state.mail.public_base_url);
+    let entries = seo::load_entries(&state.pool).await.map_err(internal)?;
+    let xml = seo::render_sitemap(&base, &entries);
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/xml; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=300"),
+        ],
+        xml,
+    )
+        .into_response())
 }
 
 fn unauthorized() -> (StatusCode, String) {

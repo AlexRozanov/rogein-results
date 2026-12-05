@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { sportKindLabel } from "../content/site";
+import { settlePageTitle, startTabTitle } from "../pageTitle";
 import { isPublishedGone, replaceWithPublished } from "../liveToPublished";
 import PageLoading from "../components/PageLoading.vue";
 import StartGallery, { type StartPhoto } from "../components/StartGallery.vue";
@@ -76,6 +77,16 @@ const isLive = computed(() => route.path.startsWith("/live/"));
 const event = ref<EventDetail | null>(null);
 const error = ref("");
 const loading = ref(true);
+watch([event, error, loading], () => {
+  if (loading.value && !event.value) return;
+  if (event.value) {
+    settlePageTitle(
+      startTabTitle(event.value.title, event.value.competition_date, event.value.sport_kind),
+    );
+    return;
+  }
+  if (!loading.value) settlePageTitle("СК Малахит");
+});
 const updatedAt = ref<Date | null>(null);
 const liveConnected = ref(false);
 const showSplits = ref(false);

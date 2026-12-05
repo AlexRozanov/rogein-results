@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import CourseMapView from "../components/CourseMapView.vue";
 import PageLoading from "../components/PageLoading.vue";
 import { isPublishedGone, replaceWithPublished } from "../liveToPublished";
+import { personTabTitle, settlePageTitle } from "../pageTitle";
 import {
   parseMarkMs,
   wrapDeltaSec,
@@ -91,6 +92,7 @@ type EventDetail = {
   map_height?: number | null;
   meters_per_pixel?: number | null;
   map_points?: unknown;
+  competition_date?: string | null;
   sport_kind?: string;
   start_cp?: number | null;
   finish_cp?: number | null;
@@ -114,6 +116,21 @@ const person = ref<Participant | null>(null);
 const event = ref<EventDetail | null>(null);
 const error = ref("");
 const loading = ref(true);
+watch([person, event, error, loading], () => {
+  if (loading.value && !person.value) return;
+  if (person.value && event.value) {
+    settlePageTitle(
+      personTabTitle(
+        person.value.name,
+        event.value.title,
+        event.value.competition_date,
+        event.value.sport_kind,
+      ),
+    );
+    return;
+  }
+  if (!loading.value) settlePageTitle("СК Малахит");
+});
 let livePoll: number | null = null;
 let liveSource: EventSource | null = null;
 

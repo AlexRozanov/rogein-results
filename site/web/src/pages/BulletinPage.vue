@@ -12,6 +12,7 @@ import { sportKindLabel } from "../content/site";
 import BulletinView from "../components/BulletinView.vue";
 import PageLoading from "../components/PageLoading.vue";
 import StartGallery, { type StartPhoto } from "../components/StartGallery.vue";
+import { settlePageTitle, startTabTitle } from "../pageTitle";
 import { isPastDate } from "../startDate";
 
 const route = useRoute();
@@ -37,6 +38,13 @@ onMounted(async () => {
     error.value = String(e);
   } finally {
     loading.value = false;
+    if (item.value) {
+      settlePageTitle(
+        startTabTitle(item.value.title, item.value.competition_date, item.value.sport_kind),
+      );
+    } else {
+      settlePageTitle("СК Малахит");
+    }
   }
 });
 </script>
