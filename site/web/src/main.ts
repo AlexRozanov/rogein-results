@@ -98,6 +98,13 @@ const router = createRouter({
 });
 
 router.beforeEach(async (to) => {
+  if (
+    (to.path === "/admin" || to.path.startsWith("/admin/")) &&
+    typeof (window as unknown as { ym?: unknown }).ym === "function"
+  ) {
+    window.location.assign(to.fullPath);
+    return false;
+  }
   const needsAuth = to.matched.some((record) => record.meta.requiresAuth);
   const isPublicAdmin =
     to.path === "/admin/login" ||
@@ -129,6 +136,51 @@ router.beforeEach(async (to) => {
     return { path: "/admin" };
   }
   return true;
+});
+
+const METRIKA_ID = 114900236;
+let metrikaLandingCounted = false;
+
+function ensureMetrika(): ((...args: unknown[]) => void) | undefined {
+  const host = window as unknown as { ym?: (...args: unknown[]) => void };
+  if (typeof host.ym === "function") return host.ym;
+  const src = `https://mc.yandex.ru/metrika/tag.js?id=${METRIKA_ID}`;
+  const queue = function (this: unknown, ...args: unknown[]) {
+    const bag = queue as unknown as { a?: unknown[] };
+    (bag.a = bag.a || []).push(args);
+  } as unknown as (...args: unknown[]) => void;
+  host.ym = queue;
+  const script = document.createElement("script");
+  script.async = true;
+  script.src = src;
+  const first = document.getElementsByTagName("script")[0];
+  first.parentNode?.insertBefore(script, first);
+  host.ym(METRIKA_ID, "init", {
+    ssr: true,
+    webvisor: true,
+    clickmap: true,
+    ecommerce: "dataLayer",
+    referrer: document.referrer,
+    url: location.href,
+    accurateTrackBounce: true,
+    trackLinks: true,
+  });
+  return host.ym;
+}
+
+router.afterEach((to, from) => {
+  if (to.path === "/admin" || to.path.startsWith("/admin/")) return;
+  const alreadyLoaded = typeof (window as Window & { ym?: unknown }).ym === "function";
+  const ym = ensureMetrika();
+  if (!ym) return;
+  if (!alreadyLoaded || !metrikaLandingCounted) {
+    metrikaLandingCounted = true;
+    return;
+  }
+  ym(METRIKA_ID, "hit", new URL(to.fullPath, window.location.origin).href, {
+    title: document.title,
+    referer: new URL(from.fullPath, window.location.origin).href,
+  });
 });
 
 createApp(App).use(router).mount("#app");
