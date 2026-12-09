@@ -9,12 +9,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.ime
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,12 +87,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.rogein.chip.queue.EventStore
+import ru.rogein.chip.queue.ISSUE_MODE_FROST
 import ru.rogein.chip.queue.QueuedChipEntity
 import ru.rogein.chip.queue.StartArchiveStore
 import ru.rogein.chip.parse.CP_FINISH
@@ -101,7 +107,7 @@ import ru.rogein.chip.parse.TestCoursePlan
 import ru.rogein.chip.parse.field.FieldSyncMode
 import ru.rogein.chip.parse.field.FieldSyncRole
 import ru.rogein.chip.parse.isRogaine
-import ru.rogein.chip.parse.nextFreeLogicalId
+import ru.rogein.chip.parse.nextAfterMaxLogicalId
 import ru.rogein.chip.parse.nextFreeTeamId
 import ru.rogein.chip.parse.parseDaySeconds
 import ru.rogein.chip.parse.resolveMapMetersPerUnit
@@ -312,6 +318,7 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                     onDeleteQueued = viewModel::deleteQueued,
                     liveReady = EventStore.liveReady(settings),
                     sportKind = settings.sportKind,
+                    frost = settings.issueMode == ISSUE_MODE_FROST,
                     chipLog = chipMemoryLog,
                     chipStationLabel = chipStationLabel,
                     onShareChipLog = viewModel::shareChipLog,
@@ -515,6 +522,7 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                         settings = settings,
                         busy = busy,
                         onSave = viewModel::saveSettings,
+                        onIssueMode = viewModel::setIssueMode,
                     )
                     MorePage.FieldSync -> {
                         val syncState by viewModel.fieldSyncState.collectAsStateWithLifecycle()
@@ -851,6 +859,7 @@ private fun ChipSection(
     onDeleteQueued: (String) -> Unit,
     liveReady: Boolean,
     sportKind: String,
+    frost: Boolean,
     chipLog: ChipMemoryLog?,
     onShareChipLog: () -> Unit,
     onReadChipDump: () -> Unit,
@@ -913,6 +922,7 @@ private fun ChipSection(
                 newTeamWith = newTeamWith,
                 fillOpen = fillOpen,
                 sportKind = sportKind,
+                frost = frost,
                 onQuery = viewModel::onQuery,
                 onSelect = hideKeyboardOnSelect,
                 onClearSelection = viewModel::clearSelection,
@@ -1042,6 +1052,7 @@ private fun IssuePanel(
     newTeamWith: String,
     fillOpen: Boolean,
     sportKind: String = SPORT_ORIENT,
+    frost: Boolean = false,
     onQuery: (String) -> Unit,
     onSelect: (Int) -> Unit,
     onClearSelection: () -> Unit,
@@ -1056,17 +1067,30 @@ private fun IssuePanel(
 ) {
     val searching = query.isNotBlank()
     val numberFocus = remember { FocusRequester() }
+    val nameFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(fillOpen) {
+    val focus = LocalFocusManager.current
+    var searchOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(fillOpen, frost) {
+        if (frost) {
+            keyboard?.hide()
+            return@LaunchedEffect
+        }
         if (!fillOpen) {
             delay(40)
             runCatching { numberFocus.requestFocus() }
             keyboard?.show()
         }
     }
+    LaunchedEffect(searchOpen) {
+        if (!frost || !searchOpen) return@LaunchedEffect
+        delay(40)
+        runCatching { nameFocus.requestFocus() }
+        keyboard?.show()
+    }
     val usedIds = remember(roster) { roster.map { it.id }.toSet() }
     val usedTeamIds = remember(roster) { roster.map { it.teamId } }
-    val nextChipId = nextFreeLogicalId(usedIds)
+    val nextAfterMaxId = nextAfterMaxLogicalId(usedIds)
     val nextTeamId = nextFreeTeamId(usedTeamIds)
     val rogaine = isRogaine(sportKind)
     val courseTitle = if (rogaine) "Формат" else "Дистанция"
@@ -1107,47 +1131,77 @@ private fun IssuePanel(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = newNumber,
-                onValueChange = onNewNumber,
-                singleLine = true,
-                label = { Text("Номер") },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Number,
-                    imeAction = ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
-                modifier = Modifier
-                    .weight(0.28f)
-                    .focusRequester(numberFocus),
-            )
-            IconButton(
-                onClick = { nextChipId?.let { onNewNumber(it.toString()) } },
-                enabled = nextChipId != null,
-                modifier = Modifier.size(40.dp),
+        val shown = people
+        if (!frost) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Следующий свободный номер")
+                OutlinedTextField(
+                    value = newNumber,
+                    onValueChange = onNewNumber,
+                    singleLine = true,
+                    label = { Text("Номер") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
+                    modifier = Modifier
+                        .weight(0.28f)
+                        .focusRequester(numberFocus),
+                )
+                IconButton(
+                    onClick = { nextAfterMaxId?.let { onNewNumber(it.toString()) } },
+                    enabled = nextAfterMaxId != null,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Номер после самого большого")
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQuery,
+                    singleLine = true,
+                    label = { Text("Фамилия") },
+                    modifier = Modifier.weight(0.52f),
+                )
             }
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQuery,
-                singleLine = true,
-                label = { Text("Фамилия") },
-                modifier = Modifier.weight(0.52f),
-            )
         }
         PersonHits(
-            people = people,
+            people = shown,
             items = items,
             emptyCourseLabel = if (rogaine) "без формата" else "без дистанции",
             selectedId = selectedId,
-            emptyText = if (searching) "Никого не найдено" else "Протокол пуст",
+            emptyText = if (!frost) {
+                if (searching) "Никого не найдено" else "Протокол пуст"
+            } else {
+                frostEmptyText(searching = searching, number = newNumber)
+            },
+            gloveTarget = frost,
             onSelect = onSelect,
+            header = if (!frost) {
+                null
+            } else {
+                {
+                    FrostIssueEntry(
+                        newNumber = newNumber,
+                        onNewNumber = onNewNumber,
+                        nextNumber = nextAfterMaxId?.toString(),
+                        searchOpen = searchOpen || searching,
+                        query = query,
+                        nameFocus = nameFocus,
+                        onQuery = onQuery,
+                        onSearch = { searchOpen = true },
+                        onCloseSearch = {
+                            searchOpen = false
+                            onQuery("")
+                            focus.clearFocus()
+                            keyboard?.hide()
+                        },
+                    )
+                }
+            },
             modifier = Modifier.weight(1f),
         )
     }
@@ -1825,6 +1879,119 @@ private fun StatusStrip(text: String, onDismiss: () -> Unit) {
 }
 
 @Composable
+private fun FrostIssueEntry(
+    newNumber: String,
+    onNewNumber: (String) -> Unit,
+    nextNumber: String?,
+    searchOpen: Boolean,
+    query: String,
+    nameFocus: FocusRequester,
+    onQuery: (String) -> Unit,
+    onSearch: () -> Unit,
+    onCloseSearch: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Text(
+        text = newNumber.ifBlank { "Номер" },
+        color = if (newNumber.isBlank()) Color(0xFF5C5C5C) else Color.Black,
+        style = MaterialTheme.typography.headlineMedium,
+        fontFamily = FontFamily.Monospace,
+    )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val current = ((maxWidth - 16.dp) / 3 + 56.dp) / 2
+        val fitted = (maxWidth - 24.dp) / 4
+        val side = if (fitted < current) fitted else current
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (row in listOf(
+                listOf("1", "2", "3", "4"),
+                listOf("5", "6", "7", "8"),
+                listOf("9", "0", "⌫", "next"),
+            )) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    for (key in row) {
+                        when (key) {
+                            "next" -> FrostPadKey(
+                                side = side,
+                                label = "Следующий",
+                                compact = true,
+                                enabled = nextNumber != null,
+                                onClick = { nextNumber?.let(onNewNumber) },
+                            )
+                            "⌫" -> FrostPadKey(
+                                side = side,
+                                label = "⌫",
+                                enabled = newNumber.isNotEmpty(),
+                                onClick = { onNewNumber(newNumber.dropLast(1)) },
+                            )
+                            else -> FrostPadKey(
+                                side = side,
+                                label = key,
+                                onClick = { onNewNumber(newNumber + key) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (searchOpen) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQuery,
+            singleLine = true,
+            label = { Text("Фамилия") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(nameFocus),
+        )
+        TextButton(onClick = onCloseSearch, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+            Text("Закрыть поиск")
+        }
+    } else {
+        TextButton(onClick = onSearch, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+            Text("Найти")
+        }
+    }
+    }
+}
+
+@Composable
+private fun FrostPadKey(
+    side: Dp,
+    label: String,
+    enabled: Boolean = true,
+    compact: Boolean = false,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(4.dp),
+        contentPadding = PaddingValues(2.dp),
+        modifier = Modifier
+            .size(side)
+            .defaultMinSize(minWidth = 0.dp, minHeight = 0.dp),
+    ) {
+        Text(
+            label,
+            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+        )
+    }
+}
+
+private fun frostEmptyText(searching: Boolean, number: String): String {
+    if (searching) return "Никого не найдено"
+    if (number.isNotEmpty()) return "Такого номера нет. Приложите чип — участник появится в протоколе."
+    return "Протокол пуст"
+}
+
+@Composable
 private fun PersonHits(
     people: List<StartPerson>,
     items: List<QueuedChipEntity>,
@@ -1833,6 +2000,8 @@ private fun PersonHits(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     emptyCourseLabel: String = "без дистанции",
+    gloveTarget: Boolean = false,
+    header: (@Composable () -> Unit)? = null,
 ) {
     val finishedById = remember(items) {
         items.mapNotNull { item -> item.logicalId?.let { id -> id to item.courseName } }
@@ -1841,7 +2010,11 @@ private fun PersonHits(
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (header == null) 0.dp else 8.dp),
     ) {
+        if (header != null) {
+            item { header() }
+        }
         if (people.isEmpty()) {
             item {
                 Text(
@@ -1859,6 +2032,7 @@ private fun PersonHits(
                 selected = person.id == selectedId,
                 onClick = { onSelect(person.id) },
                 emptyCourseLabel = emptyCourseLabel,
+                gloveTarget = gloveTarget,
             )
         }
     }

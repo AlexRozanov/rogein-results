@@ -198,6 +198,8 @@ import ru.rogein.chip.parse.TeamGroupPos
 import ru.rogein.chip.queue.AwardGroupView
 import ru.rogein.chip.queue.CorrectionEntity
 import ru.rogein.chip.queue.QueuedChipEntity
+import ru.rogein.chip.queue.ISSUE_MODE_FROST
+import ru.rogein.chip.queue.ISSUE_MODE_NORMAL
 import ru.rogein.chip.queue.EventSettings
 import ru.rogein.chip.queue.EventStore
 import ru.rogein.chip.queue.ExclusionEntity
@@ -255,6 +257,7 @@ internal fun PersonProtocolLine(
     selected: Boolean,
     onClick: () -> Unit,
     emptyCourseLabel: String = "без дистанции",
+    gloveTarget: Boolean = false,
     showTeamBrace: Boolean = false,
     teamPos: TeamGroupPos = TeamGroupPos.None,
 ) {
@@ -265,13 +268,14 @@ internal fun PersonProtocolLine(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
+                .defaultMinSize(minHeight = if (gloveTarget) 64.dp else 0.dp)
                 .background(if (selected) Cream else Color.Transparent)
                 .clickable(onClick = onClick)
                 .padding(
                     start = if (showTeamBrace) 4.dp else 12.dp,
                     end = 12.dp,
-                    top = 8.dp,
-                    bottom = 8.dp,
+                    top = if (gloveTarget) 14.dp else 8.dp,
+                    bottom = if (gloveTarget) 14.dp else 8.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -280,11 +284,11 @@ internal fun PersonProtocolLine(
             }
             Text(
                 person.id.toString(),
-                modifier = Modifier.width(44.dp),
+                modifier = Modifier.width(if (gloveTarget) 56.dp else 44.dp),
                 textAlign = TextAlign.End,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                style = MaterialTheme.typography.bodyMedium,
+                style = if (gloveTarget) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
             )
             Text(
                 buildString {
@@ -297,7 +301,7 @@ internal fun PersonProtocolLine(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                style = MaterialTheme.typography.bodyMedium,
+                style = if (gloveTarget) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
             )
             Text(
                 courseMark,
@@ -4772,6 +4776,7 @@ fun EventSettingsScreen(
     settings: EventSettings,
     busy: Boolean,
     onSave: (EventSettings) -> Unit,
+    onIssueMode: (String) -> Unit,
 ) {
     val rogaine = isRogaine(settings.sportKind)
     var title by remember(settings.title) { mutableStateOf(settings.title) }
@@ -4784,6 +4789,9 @@ fun EventSettingsScreen(
     }
     var startTime by remember(settings.competitionStartTime) {
         mutableStateOf(displayStartTime(settings.competitionStartTime))
+    }
+    var issueMode by remember(settings.issueMode) {
+        mutableStateOf(if (settings.issueMode == ISSUE_MODE_FROST) ISSUE_MODE_FROST else ISSUE_MODE_NORMAL)
     }
     var penalty by remember(settings.penaltyPerMinute) { mutableStateOf(settings.penaltyPerMinute.toString()) }
     var dq by remember(settings.dqMinutes) { mutableStateOf(settings.dqMinutes.toString()) }
@@ -4800,6 +4808,22 @@ fun EventSettingsScreen(
                 "Вид: рогейн. Сменить вид можно только через «Новый старт»."
             } else {
                 "Вид: ориентирование. Параметры расчёта совпадают с десктопом."
+            },
+            color = Muted,
+        )
+        Text("Выдача чипа", style = MaterialTheme.typography.labelLarge)
+        IssueModeRow(
+            selected = issueMode,
+            onSelect = { mode ->
+                issueMode = mode
+                onIssueMode(mode)
+            },
+        )
+        Text(
+            if (issueMode == ISSUE_MODE_FROST) {
+                "Морозная: кнопки номера и список участников. Фамилия — кнопкой «Найти». Включается сразу на этом телефоне."
+            } else {
+                "Обычная: номер и фамилия с клавиатуры, как сейчас."
             },
             color = Muted,
         )
@@ -4909,11 +4933,39 @@ fun EventSettingsScreen(
                         startMode = if (rogaine && timeStart) "time" else "station",
                         competitionStartTime = normalizeStartTime(startTime),
                         competitionDate = date.trim(),
+                        issueMode = if (issueMode == ISSUE_MODE_FROST) ISSUE_MODE_FROST else ISSUE_MODE_NORMAL,
                     ),
                 )
             },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Сохранить") }
+    }
+}
+
+@Composable
+private fun IssueModeRow(
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onSelect(ISSUE_MODE_NORMAL) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = selected != ISSUE_MODE_FROST, onClick = { onSelect(ISSUE_MODE_NORMAL) })
+            Text("Обычная")
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onSelect(ISSUE_MODE_FROST) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = selected == ISSUE_MODE_FROST, onClick = { onSelect(ISSUE_MODE_FROST) })
+            Text("Морозная")
+        }
     }
 }
 

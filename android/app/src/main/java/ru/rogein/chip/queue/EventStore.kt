@@ -74,6 +74,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.hypot
 
+/** Как набирать участника на вкладке «Выдача». Хранится на этом телефоне и в обмен не уходит. */
+const val ISSUE_MODE_NORMAL = "normal"
+const val ISSUE_MODE_FROST = "frost"
+
 data class EventSettings(
     val startCp: Int = CP_START,
     val finishCp: Int = CP_FINISH,
@@ -92,6 +96,8 @@ data class EventSettings(
     /** Этот телефон шлёт live на сайт (если обмен LAN — только хост видит и учитывает флаг). */
     val livePublishEnabled: Boolean = true,
     val sportKind: String = SPORT_ORIENT,
+    /** [ISSUE_MODE_NORMAL] или [ISSUE_MODE_FROST]. */
+    val issueMode: String = ISSUE_MODE_NORMAL,
     val metersPerPixel: Double? = null,
     /** Знаменатель масштаба карты из IOF (1:4000 → 4000), для MapPosition в мм. */
     val mapScaleDenominator: Int? = null,
@@ -191,6 +197,12 @@ class EventStore(
             SettingEntity("live_publish", if (next.livePublishEnabled) "1" else "0"),
         )
         eventDao.upsertSetting(SettingEntity("sport_kind", normalizeSportKind(next.sportKind)))
+        eventDao.upsertSetting(
+            SettingEntity(
+                "issue_mode",
+                if (next.issueMode == ISSUE_MODE_FROST) ISSUE_MODE_FROST else ISSUE_MODE_NORMAL,
+            ),
+        )
         eventDao.upsertSetting(SettingEntity("meters_per_pixel", next.metersPerPixel?.toString().orEmpty()))
         eventDao.upsertSetting(
             SettingEntity("map_scale_denominator", next.mapScaleDenominator?.toString().orEmpty()),
@@ -1405,6 +1417,7 @@ class EventStore(
                 // Нет ключа — как раньше: публиковать (обратная совместимость).
                 livePublishEnabled = map["live_publish"] != "0",
                 sportKind = normalizeSportKind(map["sport_kind"]),
+                issueMode = if (map["issue_mode"] == ISSUE_MODE_FROST) ISSUE_MODE_FROST else ISSUE_MODE_NORMAL,
                 metersPerPixel = map["meters_per_pixel"]?.toDoubleOrNull(),
                 mapScaleDenominator = map["map_scale_denominator"]?.toIntOrNull()?.takeIf { it > 0 },
                 mapWidth = map["map_image_width"]?.toIntOrNull()?.takeIf { it > 0 },

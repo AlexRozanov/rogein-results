@@ -63,6 +63,8 @@ import ru.rogein.chip.queue.CorrectionEntity
 import ru.rogein.chip.queue.EnqueueResult
 import ru.rogein.chip.queue.FinishCsvImportPreview
 import ru.rogein.chip.queue.EventSettings
+import ru.rogein.chip.queue.ISSUE_MODE_FROST
+import ru.rogein.chip.queue.ISSUE_MODE_NORMAL
 import ru.rogein.chip.queue.EventStore
 import ru.rogein.chip.queue.ExclusionEntity
 import ru.rogein.chip.queue.QueuedChipEntity
@@ -1046,6 +1048,15 @@ class ChipQueueViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             repository.event.saveSettings(next)
             _status.value = "Настройки сохранены"
+        }
+    }
+
+    fun setIssueMode(mode: String) {
+        val normalized = if (mode == ISSUE_MODE_FROST) ISSUE_MODE_FROST else ISSUE_MODE_NORMAL
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = repository.event.settingsNow()
+            if (current.issueMode == normalized) return@launch
+            repository.event.saveSettings(current.copy(issueMode = normalized))
         }
     }
 

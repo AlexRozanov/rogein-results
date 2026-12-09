@@ -42,6 +42,16 @@ const val CP_START = 241
 const val CP_CLEAR = 243
 const val MAX_LOGICAL_ID = 39_999
 
+/** Следующий номер после самого большого уже занятого. Дырки в протоколе не заполняет. */
+fun nextAfterMaxLogicalId(used: Collection<Int>): Int? {
+    var max = 0
+    for (id in used) {
+        if (id in 1..MAX_LOGICAL_ID && id > max) max = id
+    }
+    val next = max + 1
+    return next.takeIf { it in 1..MAX_LOGICAL_ID }
+}
+
 fun nextFreeLogicalId(used: Collection<Int>, vararg extraUsed: Int): Int? {
     val blocked = HashSet<Int>(used.size + extraUsed.size)
     blocked.addAll(used)
