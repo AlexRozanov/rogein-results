@@ -20,6 +20,14 @@ class EventPackJsonTest {
     }
 
     @Test
+    fun eventPackReadsMapScale() {
+        val pack = parseEventPackJson(
+            """{"sport":"orient","title":"Старт","mapScaleDenominator":4000}""",
+        )
+        assertEquals(4000, pack.mapScaleDenominator)
+    }
+
+    @Test
     fun eventPackFixtureParsesRogainePeopleAndFormats() {
         val pack = parseEventPackJson(fixture("rogaine/event-pack.json"))
         assertEquals(SPORT_ROGAINE, pack.sport)

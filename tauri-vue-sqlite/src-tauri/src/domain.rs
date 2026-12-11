@@ -11370,6 +11370,9 @@ pub struct EventPack {
     pub map_points: Vec<EventPackMapPoint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meters_per_pixel: Option<f64>,
+    /// Знаменатель масштаба IOF, 1:4000 → 4000. Для координат КП в миллиметрах.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_scale_denominator: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub map_width: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -11633,6 +11636,7 @@ pub fn build_event_pack(conn: &Connection, title: &str) -> Result<EventPack, Str
         exclusions,
         map_points,
         meters_per_pixel,
+        map_scale_denominator: get_map_scale_denominator(conn)?.filter(|scale| *scale > 0),
         map_width,
         map_height,
         map_file_name,
@@ -11759,6 +11763,7 @@ fn event_pack_revision(pack: &EventPack) -> i64 {
         point.map_y.to_bits().hash(&mut hasher);
     }
     pack.meters_per_pixel.map(f64::to_bits).hash(&mut hasher);
+    pack.map_scale_denominator.hash(&mut hasher);
     pack.map_width.hash(&mut hasher);
     pack.map_height.hash(&mut hasher);
     hasher.finish() as i64

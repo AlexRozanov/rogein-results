@@ -790,6 +790,7 @@ class EventStore(
                 title = pack.title.ifBlank { current.title },
                 slug = current.slug.ifBlank { pack.slug.trim() },
                 metersPerPixel = pack.metersPerPixel ?: current.metersPerPixel,
+                mapScaleDenominator = pack.mapScaleDenominator ?: current.mapScaleDenominator,
                 mapWidth = pack.mapWidth ?: current.mapWidth,
                 mapHeight = pack.mapHeight ?: current.mapHeight,
             ),
