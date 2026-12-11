@@ -48,7 +48,8 @@ import ru.rogein.chip.parse.numberConflictIds
 import ru.rogein.chip.parse.filterCourseCps
 import ru.rogein.chip.parse.filterCourseWithOrder
 import ru.rogein.chip.parse.marksWithAddedStart
-import ru.rogein.chip.parse.remapCourseLegMeters
+import ru.rogein.chip.parse.publishLegMeters
+import ru.rogein.chip.parse.resolveMapMetersPerUnit
 import ru.rogein.chip.parse.orientCourseLegs
 import ru.rogein.chip.parse.orientPunchWindow
 import ru.rogein.chip.parse.personAwardAge
@@ -1793,6 +1794,8 @@ class EventStore(
             emptyFormatLabel: String = "без дистанции",
             startCp: Int = CP_START,
             finishCp: Int = CP_FINISH,
+            cpPositions: Map<Int, Pair<Double, Double>> = emptyMap(),
+            metersPerUnit: Double? = null,
         ): List<ResultBucket> {
             val award = awardGroups
             if (isRogaine(sportKind) && award.isNotEmpty()) {
@@ -1859,12 +1862,14 @@ class EventStore(
                     rows = rows,
                     lengthMeters = course.lengthMeters,
                     climbMeters = course.climbMeters,
-                    legMeters = remapCourseLegMeters(
+                    legMeters = publishLegMeters(
                         startCp = startCp,
                         finishCp = finishCp,
                         fullControls = course.controls,
                         publishedControls = published,
                         legs = course.legMeters,
+                        cpPositions = cpPositions,
+                        metersPerUnit = metersPerUnit,
                     ),
                 )
             }
@@ -2198,6 +2203,11 @@ class EventStore(
                 includeUnmatched = false,
                 startCp = settings.startCp,
                 finishCp = settings.finishCp,
+                cpPositions = cpPositionsForPace(settings),
+                metersPerUnit = resolveMapMetersPerUnit(
+                    settings.metersPerPixel,
+                    settings.mapScaleDenominator,
+                ),
             )
             fun participantSource(row: ScoredResult): Long {
                 sourceByQueue[row.queueId]?.let { return it }

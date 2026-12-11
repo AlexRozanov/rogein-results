@@ -225,4 +225,44 @@ class IofCourseXmlTest {
             remapCourseLegMeters(241, 240, full, listOf(31, 33), legs),
         )
     }
+
+    @Test
+    fun publishFillsOnlyMissingLegsFromScale() {
+        val controls = listOf(31, 32)
+        val positions = mapOf(31 to (0.0 to 0.0), 32 to (10.0 to 0.0))
+        assertEquals(
+            listOf(100, 40, 80),
+            publishLegMeters(
+                startCp = 241,
+                finishCp = 240,
+                fullControls = controls,
+                publishedControls = controls,
+                legs = listOf(100, null, 80),
+                cpPositions = positions,
+                metersPerUnit = 4.0,
+            ),
+        )
+        assertEquals(
+            listOf(null, 40, null),
+            publishLegMeters(
+                startCp = 241,
+                finishCp = 240,
+                fullControls = controls,
+                publishedControls = controls,
+                legs = emptyList(),
+                cpPositions = positions,
+                metersPerUnit = 4.0,
+            ),
+        )
+        assertEquals(
+            emptyList<Int?>(),
+            publishLegMeters(
+                startCp = 241,
+                finishCp = 240,
+                fullControls = controls,
+                publishedControls = controls,
+                legs = emptyList(),
+            ),
+        )
+    }
 }

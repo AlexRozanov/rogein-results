@@ -297,6 +297,39 @@ fun buildOrientSplitPrint(
     )
 }
 
+/**
+ * Длины для публикации: записанный перегон остаётся, пустой заполняется прямой
+ * между точками. В дистанцию на телефоне это не пишется.
+ */
+fun publishLegMeters(
+    startCp: Int,
+    finishCp: Int,
+    fullControls: List<Int>,
+    publishedControls: List<Int>,
+    legs: List<Int?>,
+    cpPositions: Map<Int, Pair<Double, Double>> = emptyMap(),
+    metersPerUnit: Double? = null,
+): List<Int?> {
+    val official = remapCourseLegMeters(
+        startCp,
+        finishCp,
+        fullControls,
+        publishedControls,
+        legs,
+    )
+    val seq = ArrayList<Int>(publishedControls.size + 2).apply {
+        add(startCp)
+        addAll(publishedControls)
+        add(finishCp)
+    }
+    if (seq.size < 2) return official
+    val filled = (0 until seq.lastIndex).map { index ->
+        official.getOrNull(index)?.takeIf { it > 0 }
+            ?: mapStraightMeters(seq[index], seq[index + 1], cpPositions, metersPerUnit)
+    }
+    return if (filled.any { it != null && it > 0 }) filled else official
+}
+
 fun remapCourseLegMeters(
     startCp: Int,
     finishCp: Int,
