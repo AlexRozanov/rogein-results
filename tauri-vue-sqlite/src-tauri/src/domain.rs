@@ -11409,6 +11409,12 @@ pub struct EventPackFormat {
     pub controls: Vec<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub random_order: Vec<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_meters: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub climb_meters: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leg_meters: Vec<Option<i64>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cp_type_rules: Vec<EventPackCpTypeRule>,
 }
@@ -11511,6 +11517,9 @@ pub fn build_event_pack(conn: &Connection, title: &str) -> Result<EventPack, Str
                 competition_start_time: String::new(),
                 controls: row.controls,
                 random_order: row.random_order,
+                length_meters: row.length_meters,
+                climb_meters: row.climb_meters,
+                leg_meters: row.leg_meters,
                 cp_type_rules: Vec::new(),
             })
             .collect::<Vec<_>>()
@@ -11537,6 +11546,9 @@ pub fn build_event_pack(conn: &Connection, title: &str) -> Result<EventPack, Str
                         &cp_type_rules,
                     ),
                     random_order: Vec::new(),
+                    length_meters: None,
+                    climb_meters: None,
+                    leg_meters: Vec::new(),
                     cp_type_rules,
                 }
             })
@@ -11703,6 +11715,9 @@ fn event_pack_revision(pack: &EventPack) -> i64 {
         format.finish_cp.hash(&mut hasher);
         format.competition_start_time.hash(&mut hasher);
         format.controls.hash(&mut hasher);
+        format.length_meters.hash(&mut hasher);
+        format.climb_meters.hash(&mut hasher);
+        format.leg_meters.hash(&mut hasher);
         for rule in &format.cp_type_rules {
             rule.r#type.hash(&mut hasher);
             rule.max_count.hash(&mut hasher);
@@ -14441,6 +14456,11 @@ mod tests {
         assert_eq!(d2.length_meters, Some(2310));
         assert_eq!(d2.controls.len(), 14);
         let pack = build_start_pack(&conn).unwrap();
+        let event = build_event_pack(&conn, "Старт").unwrap();
+        let sent = event.formats.iter().find(|row| row.name == "D1").unwrap();
+        assert_eq!(sent.length_meters, Some(4820));
+        assert_eq!(sent.leg_meters.first().copied().flatten(), Some(133));
+        assert_eq!(sent.leg_meters.last().copied().flatten(), Some(274));
         assert_eq!(pack.map_scale_denominator, Some(4000));
         assert!(
             pack.control_positions_mm.contains_key(&31),

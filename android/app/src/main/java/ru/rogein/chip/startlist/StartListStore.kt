@@ -149,12 +149,21 @@ class StartListStore(
                 existing != null && !replace -> parseGroups(existing.randomOrderJson)
                 else -> emptyList()
             }
+            val sameControls = existing != null && parseInts(existing.controlsJson) == nextControls
+            val incomingLegs = format?.legMeters.orEmpty()
+            val legs = if (incomingLegs.any { it != null }) {
+                incomingLegs
+            } else if (sameControls) {
+                parseOptionalInts(existing?.legsJson.orEmpty())
+            } else {
+                emptyList()
+            }
             val entity = StartCourseEntity(
                 name = name,
                 controlsJson = JSONArray(nextControls).toString(),
-                lengthMeters = existing?.lengthMeters,
-                climbMeters = existing?.climbMeters,
-                legsJson = existing?.legsJson ?: "[]",
+                lengthMeters = format?.lengthMeters ?: if (sameControls) existing?.lengthMeters else null,
+                climbMeters = format?.climbMeters ?: if (sameControls) existing?.climbMeters else null,
+                legsJson = encodeOptionalInts(legs),
                 randomOrderJson = JSONArray(nextRandom).toString(),
             )
             dao.upsertCourse(entity)

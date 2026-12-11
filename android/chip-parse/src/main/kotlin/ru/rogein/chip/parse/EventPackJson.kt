@@ -41,6 +41,9 @@ data class EventPackFormatFile(
     val competitionStartTime: String,
     val controls: List<Int> = emptyList(),
     val randomOrder: List<Int> = emptyList(),
+    val lengthMeters: Int? = null,
+    val climbMeters: Int? = null,
+    val legMeters: List<Int?> = emptyList(),
     val cpTypeRules: List<EventPackCpTypeRuleFile> = emptyList(),
 )
 
@@ -108,6 +111,16 @@ fun parseEventPackJson(text: String): EventPackFile {
             competitionStartTime = obj.optStr("competitionStartTime", "competition_start_time"),
             controls = formatControls,
             randomOrder = parseClusterGroups(rawOrder, formatControls.size),
+            lengthMeters = objInt(obj, "lengthMeters", "length_meters")?.takeIf { it > 0 },
+            climbMeters = objInt(obj, "climbMeters", "climb_meters")?.takeIf { it >= 0 },
+            legMeters = jsonArray(obj.optArr("legMeters", "leg_meters")).map { value ->
+                when (value) {
+                    JSONObject.NULL -> null
+                    is Number -> value.toInt().takeIf { it > 0 }
+                    is String -> value.toString().trim().toIntOrNull()?.takeIf { it > 0 }
+                    else -> null
+                }
+            },
             cpTypeRules = jsonObjects(obj.optArr("cpTypeRules", "cp_type_rules")).mapNotNull { rule ->
                 val type = rule.optStr("type", "cpType", "cp_type")
                 if (type.isEmpty()) return@mapNotNull null

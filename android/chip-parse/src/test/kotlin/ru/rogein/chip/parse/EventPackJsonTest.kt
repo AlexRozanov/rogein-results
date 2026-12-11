@@ -6,6 +6,20 @@ import org.junit.jupiter.api.Test
 
 class EventPackJsonTest {
     @Test
+    fun orientFormatKeepsLegLengths() {
+        val pack = parseEventPackJson(
+            """
+            {"sport":"orient","title":"Старт","formats":[
+              {"name":"D1","controls":[32,43],"lengthMeters":4820,"legMeters":[133,null,274]}
+            ]}
+            """.trimIndent(),
+        )
+        val course = pack.formats.single()
+        assertEquals(4820, course.lengthMeters)
+        assertEquals(listOf(133, null, 274), course.legMeters)
+    }
+
+    @Test
     fun eventPackFixtureParsesRogainePeopleAndFormats() {
         val pack = parseEventPackJson(fixture("rogaine/event-pack.json"))
         assertEquals(SPORT_ROGAINE, pack.sport)
