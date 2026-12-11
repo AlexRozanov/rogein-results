@@ -2,6 +2,7 @@ package ru.rogein.chip.parse
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -132,6 +133,38 @@ class ChipIdentityTest {
         )
         assertEquals(IssueUidConflict.ChipBoundOtherNumber, info.kind)
         assertEquals(10, info.otherId)
+    }
+
+    @Test
+    fun fillDialogUpdatesIssuedCourseWhenChipAlreadyIssued() {
+        assertEquals("D2", issuedCourseUpdate(alreadyIssued = true, issuedCourse = "D1", chosenCourse = "D2"))
+        assertNull(issuedCourseUpdate(alreadyIssued = true, issuedCourse = "D1", chosenCourse = "d1"))
+        assertNull(issuedCourseUpdate(alreadyIssued = true, issuedCourse = "D1", chosenCourse = "  "))
+        assertNull(issuedCourseUpdate(alreadyIssued = false, issuedCourse = "", chosenCourse = "D2"))
+    }
+
+    @Test
+    fun finishedHolderDoesNotBlockReissue() {
+        val info = classifyIssueUid(
+            11,
+            "04AA",
+            listOf(IssuedChipRef(10, issued = true, issuedUid = "04AA", hasFinish = true)),
+        )
+        assertEquals(IssueUidConflict.None, info.kind)
+    }
+
+    @Test
+    fun unfinishedHolderStillBlocksReissue() {
+        val info = classifyIssueUid(
+            11,
+            "04AA",
+            listOf(
+                IssuedChipRef(10, issued = true, issuedUid = "04AA", hasFinish = true),
+                IssuedChipRef(12, issued = true, issuedUid = "04:AA", hasFinish = false),
+            ),
+        )
+        assertEquals(IssueUidConflict.ChipBoundOtherNumber, info.kind)
+        assertEquals(12, info.otherId)
     }
 
     @Test

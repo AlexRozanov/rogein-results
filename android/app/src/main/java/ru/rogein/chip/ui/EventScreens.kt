@@ -2868,6 +2868,8 @@ fun ResultsScreen(
     awardGroups: List<AwardGroupView> = emptyList(),
     competitionDate: String = "",
     onEditorOpen: (Boolean) -> Unit = {},
+    pendingQueueId: String? = null,
+    onPendingQueueConsumed: () -> Unit = {},
     cpPositions: Map<Int, Pair<Double, Double>> = emptyMap(),
     metersPerUnit: Double? = null,
 ) {
@@ -2900,6 +2902,11 @@ fun ResultsScreen(
     }
     val removedCps = remember(corrections) { EventStore.removedCps(corrections) }
     val expandedRow = expandedId?.let { id -> results.find { it.queueId == id } }
+    LaunchedEffect(pendingQueueId) {
+        val id = pendingQueueId ?: return@LaunchedEffect
+        if (results.any { it.queueId == id }) expandedId = id
+        onPendingQueueConsumed()
+    }
     LaunchedEffect(q) {
         if (q.isNotBlank()) collapsed = emptySet()
     }

@@ -207,6 +207,7 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
         query.isBlank() &&
         selected != null
     var resultsPersonEditor by remember { mutableStateOf(false) }
+    var openResultId by remember { mutableStateOf<String?>(null) }
     val fullscreenEditor = protocolPersonEditor || issuePersonEditor || resultsPersonEditor
     val hideKeyboardOnSelect = rememberHideKeyboardOnSelect(viewModel::selectPerson)
     // Во время NFC-записи статус нужен даже при открытой клавиатуре / редакторе участника,
@@ -323,6 +324,10 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                     chipStationLabel = chipStationLabel,
                     onShareChipLog = viewModel::shareChipLog,
                     onReadChipDump = viewModel::readChipDump,
+                    onOpenFinish = { id ->
+                        openResultId = id
+                        viewModel.setSection(AppSection.Results)
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 AppSection.Protocol -> ProtocolScreen(
@@ -432,6 +437,8 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                     awardGroups = EventStore.awardGroups(settings),
                     competitionDate = settings.competitionDate,
                     onEditorOpen = { resultsPersonEditor = it },
+                    pendingQueueId = openResultId,
+                    onPendingQueueConsumed = { openResultId = null },
                     cpPositions = EventStore.cpPositionsForPace(settings),
                     metersPerUnit = resolveMapMetersPerUnit(
                         settings.metersPerPixel,
@@ -863,6 +870,7 @@ private fun ChipSection(
     chipLog: ChipMemoryLog?,
     onShareChipLog: () -> Unit,
     onReadChipDump: () -> Unit,
+    onOpenFinish: (String) -> Unit,
     chipStationLabel: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -982,7 +990,11 @@ private fun ChipSection(
                     .weight(1f),
             ) {
                 items(items, key = { it.id }) { item ->
-                    SwipeFinishItem(item, onAskDelete = { confirmDelete = item })
+                    SwipeFinishItem(
+                        item,
+                        onAskDelete = { confirmDelete = item },
+                        onOpen = { onOpenFinish(item.id) },
+                    )
                 }
             }
         }
@@ -2106,7 +2118,11 @@ private fun finishQueueWho(item: QueuedChipEntity): String {
 }
 
 @Composable
-private fun SwipeFinishItem(item: QueuedChipEntity, onAskDelete: () -> Unit) {
+private fun SwipeFinishItem(
+    item: QueuedChipEntity,
+    onAskDelete: () -> Unit,
+    onOpen: () -> Unit,
+) {
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             if (value == SwipeToDismissBoxValue.EndToStart) {
@@ -2131,12 +2147,12 @@ private fun SwipeFinishItem(item: QueuedChipEntity, onAskDelete: () -> Unit) {
         enableDismissFromStartToEnd = false,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        QueueCard(item)
+        QueueCard(item, onClick = onOpen)
     }
 }
 
 @Composable
-private fun QueueCard(item: QueuedChipEntity) {
+private fun QueueCard(item: QueuedChipEntity, onClick: () -> Unit) {
     val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
     val title = when {
         item.personName.isNotBlank() -> "${item.logicalId ?: "—"} · ${item.personName}"
@@ -2144,6 +2160,7 @@ private fun QueueCard(item: QueuedChipEntity) {
         else -> "Без логического номера"
     }
     Card(
+        onClick = onClick,
         colors = CardDefaults.cardColors(containerColor = Color.White),
         modifier = Modifier.fillMaxWidth(),
     ) {

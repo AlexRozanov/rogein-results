@@ -70,6 +70,7 @@ data class IssuedChipRef(
     val id: Int,
     val issued: Boolean,
     val issuedUid: String,
+    val hasFinish: Boolean = false,
 )
 
 enum class IssueUidConflict {
@@ -85,6 +86,18 @@ data class IssueUidConflictInfo(
     val boundUid: String = "",
 )
 
+/**
+ * Дистанция из окна «чип уже выдан».
+ * Возвращает её, только если чип уже выдан и выбранная дистанция отличается от записанной в выдаче.
+ */
+fun issuedCourseUpdate(alreadyIssued: Boolean, issuedCourse: String, chosenCourse: String): String? {
+    if (!alreadyIssued) return null
+    val chosen = chosenCourse.trim()
+    if (chosen.isEmpty()) return null
+    if (courseKey(chosen) == courseKey(issuedCourse)) return null
+    return chosen
+}
+
 fun classifyIssueUid(
     number: Int,
     chipUid: String,
@@ -93,7 +106,9 @@ fun classifyIssueUid(
     val nuid = normalizeChipUid(chipUid)
     if (nuid.isNotEmpty()) {
         val other = people.find { person ->
-            person.id != number && normalizeChipUid(person.issuedUid) == nuid
+            person.id != number &&
+                !person.hasFinish &&
+                normalizeChipUid(person.issuedUid) == nuid
         }
         if (other != null) {
             return IssueUidConflictInfo(IssueUidConflict.ChipBoundOtherNumber, other.id, other.issuedUid)

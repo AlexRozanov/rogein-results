@@ -31,6 +31,7 @@ import ru.rogein.chip.parse.IssueUidConflict
 import ru.rogein.chip.parse.IssuedChipRef
 import ru.rogein.chip.parse.MAX_LOGICAL_ID
 import ru.rogein.chip.parse.classifyIssueUid
+import ru.rogein.chip.parse.issuedCourseUpdate
 import ru.rogein.chip.parse.ROGAINE_REMOVE_POINTS
 import ru.rogein.chip.parse.isRogaine
 import ru.rogein.chip.parse.Punch
@@ -1655,6 +1656,23 @@ class ChipQueueViewModel(
             val savedName = name.trim().ifBlank { existing?.name.orEmpty() }
             val savedCourse = course.trim().ifBlank { existing?.currentCourse.orEmpty() }
             repository.startList.upsertLocal(prompt.id, savedName, savedCourse)
+            val issuedUpdate = issuedCourseUpdate(
+                alreadyIssued = existing?.issued == true,
+                issuedCourse = existing?.issuedCourse.orEmpty(),
+                chosenCourse = savedCourse,
+            )
+            if (issuedUpdate != null) {
+                repository.startList.markIssued(prompt.id, issuedUpdate, existing?.issuedUid.orEmpty())
+                runCatching {
+                    repository.recordChipIssue(
+                        logicalId = prompt.id,
+                        uid = existing?.issuedUid.orEmpty(),
+                        course = issuedUpdate,
+                        overwrite = true,
+                    )
+                }
+                runCatching { repository.publishProtocolSnapshot() }
+            }
             val rogaine = isRogaine(settings.value.sportKind)
             _status.value = when {
                 savedName.isBlank() && savedCourse.isBlank() ->
@@ -1934,11 +1952,18 @@ class ChipQueueViewModel(
         if (!person.issued) return null
         val issued = person.issuedCourse.ifBlank { person.currentCourse }.trim()
         if (issued.isBlank()) return null
-        val finished = items.value.any { item ->
-            item.logicalId == id &&
-                courseKey(item.courseName.ifBlank { issued }) == courseKey(issued)
+        return if (issuedCourseHasFinish(person)) null else issued
+    }
+
+    private fun issuedCourseHasFinish(person: StartPerson): Boolean {
+        if (!person.issued) return false
+        val issued = person.issuedCourse.ifBlank { person.currentCourse }.trim()
+        if (issued.isBlank()) return false
+        val key = courseKey(issued)
+        return items.value.any { item ->
+            item.logicalId == person.id &&
+                courseKey(item.courseName.ifBlank { issued }) == key
         }
-        return if (finished) null else issued
     }
 
     private suspend fun issueToChip(
@@ -1958,7 +1983,9 @@ class ChipQueueViewModel(
             val uidConflict = classifyIssueUid(
                 id,
                 uid,
-                people.value.map { IssuedChipRef(it.id, it.issued, it.issuedUid) },
+                people.value.map {
+                    IssuedChipRef(it.id, it.issued, it.issuedUid, hasFinish = issuedCourseHasFinish(it))
+                },
             )
             if (uidConflict.kind != IssueUidConflict.None) {
                 val kind = when (uidConflict.kind) {
