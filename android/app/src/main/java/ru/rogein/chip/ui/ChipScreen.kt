@@ -41,6 +41,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -146,6 +147,7 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
     val courseXmlMismatch by viewModel.courseXmlMismatch.collectAsStateWithLifecycle()
     val finishReplacePrompt by viewModel.finishReplacePrompt.collectAsStateWithLifecycle()
     val finishMissingPrompt by viewModel.finishMissingPrompt.collectAsStateWithLifecycle()
+    val finishIncompletePrompt by viewModel.finishIncompletePrompt.collectAsStateWithLifecycle()
     val finishCsvPrompt by viewModel.finishCsvPrompt.collectAsStateWithLifecycle()
     val issueOverwritePrompt by viewModel.issueOverwritePrompt.collectAsStateWithLifecycle()
     val finishNumberConflictPrompt by viewModel.finishNumberConflictPrompt.collectAsStateWithLifecycle()
@@ -158,6 +160,7 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
     val courseCheckName by viewModel.courseCheckName.collectAsStateWithLifecycle()
     val courseCheckReport by viewModel.courseCheckReport.collectAsStateWithLifecycle()
     val stationControlNumber by viewModel.stationControlNumber.collectAsStateWithLifecycle()
+    val stationControlAutoIncrement by viewModel.stationControlAutoIncrement.collectAsStateWithLifecycle()
     val stationActiveSpeed by viewModel.stationActiveSpeed.collectAsStateWithLifecycle()
     val query by viewModel.query.collectAsStateWithLifecycle()
     val selectedId by viewModel.selectedId.collectAsStateWithLifecycle()
@@ -312,6 +315,8 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                     stationProgram = stationProgram,
                     stationInspect = stationInspect,
                     stationControlNumber = stationControlNumber,
+                    stationControlAutoIncrement = stationControlAutoIncrement,
+                    onStationControlAutoIncrement = viewModel::setStationControlAutoIncrement,
                     stationActiveSpeed = stationActiveSpeed,
                     onStationProgram = viewModel::setStationProgram,
                     onStationControlNumber = viewModel::onStationControlNumber,
@@ -718,6 +723,25 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
             },
         )
     }
+    finishIncompletePrompt?.let { prompt ->
+        val who = prompt.dump.logicalId?.let { "№ $it" } ?: "Чип"
+        AlertDialog(
+            onDismissRequest = viewModel::rereadIncompleteFinish,
+            title = { Text("Чтение неполное") },
+            text = {
+                Text(
+                    "$who.\n${prompt.message}\n\n" +
+                        "Считать заново или записать то, что прочиталось.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::rereadIncompleteFinish) { Text("Считать заново") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::confirmIncompleteFinish) { Text("Записать как есть") }
+            },
+        )
+    }
     finishMissingPrompt?.let { prompt ->
         val who = prompt.dump.logicalId?.let { "№ $it" } ?: "без номера"
         AlertDialog(
@@ -859,6 +883,8 @@ private fun ChipSection(
     stationProgram: StationProgram,
     stationInspect: String?,
     stationControlNumber: String,
+    stationControlAutoIncrement: Boolean,
+    onStationControlAutoIncrement: (Boolean) -> Unit,
     stationActiveSpeed: StationActiveSpeed,
     onStationProgram: (StationProgram) -> Unit,
     onStationControlNumber: (String) -> Unit,
@@ -948,6 +974,8 @@ private fun ChipSection(
                 program = stationProgram,
                 inspect = stationInspect,
                 controlNumber = stationControlNumber,
+                autoIncrement = stationControlAutoIncrement,
+                onAutoIncrement = onStationControlAutoIncrement,
                 activeSpeed = stationActiveSpeed,
                 onProgram = onStationProgram,
                 onControlNumber = onStationControlNumber,
@@ -1389,6 +1417,8 @@ private fun StationPanel(
     program: StationProgram,
     inspect: String?,
     controlNumber: String,
+    autoIncrement: Boolean,
+    onAutoIncrement: (Boolean) -> Unit,
     activeSpeed: StationActiveSpeed,
     onProgram: (StationProgram) -> Unit,
     onControlNumber: (String) -> Unit,
@@ -1431,6 +1461,23 @@ private fun StationPanel(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
             )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onAutoIncrement(!autoIncrement) }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = autoIncrement,
+                    onCheckedChange = onAutoIncrement,
+                )
+                Text(
+                    "Следующий номер",
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            }
         }
         StationChoiceGroup(
             title = "Режим",
@@ -1546,9 +1593,9 @@ private fun stationProgramTitle(item: StationProgram): String = when (item) {
 
 private fun stationProgramHint(program: StationProgram): String = when (program) {
     StationProgram.Control ->
-        "Введите номер КП, приложите чип и подтвердите. Сразу запишется время +3 с и пойдёт отсчёт — по нулю приложите чип к станции."
+        "Введите номер КП и приложите чип. Сразу запишется время +3 с и пойдёт отсчёт — по нулю приложите чип к станции. Если включён «Следующий номер», поле увеличится на 1."
     StationProgram.Start, StationProgram.Finish, StationProgram.Clear ->
-        "Выберите тип, приложите чип и подтвердите. Сразу запишется время +3 с и пойдёт отсчёт — по нулю приложите чип к станции."
+        "Выберите тип и приложите чип. Сразу запишется время +3 с и пойдёт отсчёт — по нулю приложите чип к станции."
     StationProgram.Active ->
         "Станция будет постоянно искать чип, без нажатия кнопки. Выше скорость — быстрее отметка, меньше время работы батареи. Карта многоразовая."
     StationProgram.Passive ->

@@ -853,12 +853,12 @@ fun ProtocolScreen(
     DisposableEffect(Unit) {
         onDispose { onEditorOpen(false) }
     }
-    val personNumberFocus = remember { FocusRequester() }
+    val personNameFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(addingNew, pane) {
         if (addingNew && pane == ProtocolPane.People) {
             delay(40)
-            runCatching { personNumberFocus.requestFocus() }
+            runCatching { personNameFocus.requestFocus() }
             keyboard?.show()
         }
     }
@@ -959,7 +959,7 @@ fun ProtocolScreen(
                 } else {
                     null
                 },
-                numberFocus = personNumberFocus,
+                nameFocus = personNameFocus,
             )
         } else {
         if (!courseEditorOpen) {
@@ -1466,7 +1466,7 @@ private fun ProtocolPersonEditor(
     onLeaveTeam: (() -> Unit)? = null,
     onDelete: (() -> Unit)?,
     onMarkDidNotFinish: (() -> Unit)? = null,
-    numberFocus: FocusRequester,
+    nameFocus: FocusRequester,
 ) {
     val editorScroll = rememberScrollState()
     val editorScope = rememberCoroutineScope()
@@ -1515,9 +1515,7 @@ private fun ProtocolPersonEditor(
                         keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Next,
                     ),
-                    modifier = Modifier
-                        .weight(0.35f)
-                        .focusRequester(numberFocus),
+                    modifier = Modifier.weight(0.35f),
                 )
                 OutlinedTextField(
                     value = newName,
@@ -1526,7 +1524,9 @@ private fun ProtocolPersonEditor(
                     label = { Text("ФИО") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { onSavePerson() }),
-                    modifier = Modifier.weight(0.65f),
+                    modifier = Modifier
+                        .weight(0.65f)
+                        .focusRequester(nameFocus),
                 )
             }
             CourseChoice(

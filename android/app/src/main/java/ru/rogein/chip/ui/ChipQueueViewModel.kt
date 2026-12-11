@@ -22,6 +22,7 @@ import ru.rogein.chip.parse.CP_CLEAR
 import ru.rogein.chip.parse.CP_FINISH
 import ru.rogein.chip.parse.CP_START
 import ru.rogein.chip.parse.ChipCellLog
+import ru.rogein.chip.parse.FinishReadIntegrity
 import ru.rogein.chip.parse.ChipDump
 import ru.rogein.chip.parse.ChipMemoryLog
 import ru.rogein.chip.parse.CourseOrderMismatchException
@@ -30,6 +31,7 @@ import ru.rogein.chip.parse.RogaineResultCsvRow
 import ru.rogein.chip.parse.IssueUidConflict
 import ru.rogein.chip.parse.IssuedChipRef
 import ru.rogein.chip.parse.MAX_LOGICAL_ID
+import ru.rogein.chip.parse.nextAfterMaxLogicalId
 import ru.rogein.chip.parse.classifyIssueUid
 import ru.rogein.chip.parse.issuedCourseUpdate
 import ru.rogein.chip.parse.ROGAINE_REMOVE_POINTS
@@ -134,6 +136,14 @@ data class FinishReplacePrompt(
     val dump: ChipDump,
     val rawHex: String,
     val personName: String,
+)
+
+data class FinishIncompletePrompt(
+    val dump: ChipDump,
+    val rawHex: String,
+    val personName: String,
+    val courseName: String,
+    val message: String,
 )
 
 data class FinishMissingPrompt(
@@ -282,6 +292,8 @@ class ChipQueueViewModel(
 
     private val _finishMissingPrompt = MutableStateFlow<FinishMissingPrompt?>(null)
     val finishMissingPrompt = _finishMissingPrompt.asStateFlow()
+    private val _finishIncompletePrompt = MutableStateFlow<FinishIncompletePrompt?>(null)
+    val finishIncompletePrompt = _finishIncompletePrompt.asStateFlow()
 
     private val _finishCsvPrompt = MutableStateFlow<FinishCsvPrompt?>(null)
     val finishCsvPrompt = _finishCsvPrompt.asStateFlow()
@@ -321,6 +333,8 @@ class ChipQueueViewModel(
 
     private val _stationControlNumber = MutableStateFlow("")
     val stationControlNumber = _stationControlNumber.asStateFlow()
+    private val _stationControlAutoIncrement = MutableStateFlow(true)
+    val stationControlAutoIncrement = _stationControlAutoIncrement.asStateFlow()
 
     private val _status = MutableStateFlow("Приложите чип к телефону")
     val status = _status.asStateFlow()
@@ -1191,6 +1205,10 @@ class ChipQueueViewModel(
         promptStatus()
     }
 
+    fun setStationControlAutoIncrement(on: Boolean) {
+        _stationControlAutoIncrement.value = on
+    }
+
     fun onQuery(value: String) {
         _query.value = value
         if (_section.value != AppSection.Chip) {
@@ -1233,7 +1251,10 @@ class ChipQueueViewModel(
         val q = _query.value
         _addingNew.value = true
         _selectedId.value = null
-        _newNumber.value = q.filter { it.isDigit() }.take(5)
+        val typed = q.filter { it.isDigit() }.take(5)
+        _newNumber.value = typed.ifEmpty {
+            nextAfterMaxLogicalId(people.value.map { it.id })?.toString().orEmpty()
+        }
         _newName.value = if (q.any { it.isLetter() }) q else ""
         _newCourse.value = courses.value.firstOrNull()?.name.orEmpty()
         _newGender.value = ""
@@ -1489,7 +1510,12 @@ class ChipQueueViewModel(
             return "Укажите номер КП (1…255, кроме 240, 241 и 243), затем приложите чип."
         }
         val label = stationProgramLabel(program, parsedStationControlNumber())
-        return "Станция «$label». Приложите чип — запись только после подтверждения."
+        val how = if (stationWritesWithoutConfirm(program)) {
+            "Приложите чип — запись начнётся сразу."
+        } else {
+            "Приложите чип — запись только после подтверждения."
+        }
+        return "Станция «$label». $how"
     }
 
     private fun parsedStationControlNumber(): Int? {
@@ -1584,7 +1610,7 @@ class ChipQueueViewModel(
                 }
                 when (_mode.value) {
                     ChipMode.Issue -> handleIssueRead(dump.logicalId)
-                    ChipMode.Finish -> handleFinishRead(dump, uid, blocks)
+                    ChipMode.Finish -> handleFinishRead(dump, blocks)
                     ChipMode.Station -> Unit
                     ChipMode.Tests -> handleTestsRead()
                 }
@@ -1716,7 +1742,6 @@ class ChipQueueViewModel(
 
     private suspend fun handleFinishRead(
         dump: ChipDump,
-        uid: String,
         blocks: List<ByteArray>,
     ) {
         val logicalId = dump.logicalId
@@ -1729,6 +1754,55 @@ class ChipQueueViewModel(
         val course = person?.currentCourse.orEmpty()
         val rawHex = rawBlocksToHex(blocks)
         val personName = person?.name.orEmpty()
+        val integrity = FinishReadIntegrity.check(blocks, dump.blockCount)
+        if (!integrity.ok) {
+            _finishIncompletePrompt.value = FinishIncompletePrompt(
+                dump = dump,
+                rawHex = rawHex,
+                personName = personName,
+                courseName = course,
+                message = integrity.message,
+            )
+            _status.value = "№ $logicalId: чтение неполное."
+            lastAt = 0
+            signalError()
+            return
+        }
+        commitFinishRead(dump, rawHex, personName, course)
+    }
+
+    fun rereadIncompleteFinish() {
+        val pending = _finishIncompletePrompt.value ?: return
+        _finishIncompletePrompt.value = null
+        lastAt = 0
+        val id = pending.dump.logicalId
+        _status.value = if (id != null) {
+            "№ $id не записан. Уберите чип и приложите ещё раз."
+        } else {
+            "Чтение не записано. Уберите чип и приложите ещё раз."
+        }
+    }
+
+    fun confirmIncompleteFinish() {
+        val pending = _finishIncompletePrompt.value ?: return
+        _finishIncompletePrompt.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            commitFinishRead(pending.dump, pending.rawHex, pending.personName, pending.courseName)
+        }
+    }
+
+    private suspend fun commitFinishRead(
+        dump: ChipDump,
+        rawHex: String,
+        personName: String,
+        course: String,
+    ) {
+        val logicalId = dump.logicalId
+        if (logicalId == null) {
+            _status.value = "На чипе нет номера. Финиш не записан."
+            signalError()
+            return
+        }
         val finishCp = settings.value.finishCp.takeIf { it > 0 } ?: CP_FINISH
         if (!dump.hasPunch(finishCp)) {
             val now = LocalTime.now()
@@ -2390,7 +2464,7 @@ class ChipQueueViewModel(
         _csvExport.value = listOf(log.fileName() to log.format())
     }
 
-    private fun handleStationRead(blocks: List<ByteArray>, declaredBlockCount: Int?) {
+    private suspend fun handleStationRead(blocks: List<ByteArray>, declaredBlockCount: Int?) {
         if (_mode.value != ChipMode.Station) return
         val count = declaredBlockCount ?: chipBlockCount
         val b3 = blocks.getOrNull(3) ?: ByteArray(4)
@@ -2416,7 +2490,7 @@ class ChipQueueViewModel(
             signalError()
             return
         }
-        _stationWritePrompt.value = StationWritePrompt(
+        val prompt = StationWritePrompt(
             program = program,
             controlNumber = controlNumber,
             order = order,
@@ -2424,6 +2498,11 @@ class ChipQueueViewModel(
             blockCount = count,
             activeSpeed = _stationActiveSpeed.value,
         )
+        if (stationWritesWithoutConfirm(program)) {
+            writeStationPrompt(prompt)
+            return
+        }
+        _stationWritePrompt.value = prompt
         _status.value = "Чип на месте. Подтвердите запись станции «${stationProgramLabel(program, controlNumber)}»."
     }
 
@@ -2434,10 +2513,21 @@ class ChipQueueViewModel(
         }
         val pending = _stationWritePrompt.value ?: return
         _stationWritePrompt.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            _busy.value = true
+            try {
+                writeStationPrompt(pending)
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    private suspend fun writeStationPrompt(pending: StationWritePrompt) {
         val io = chipIo
         val order = pending.order
         if (!_chipReady.value || io == null) {
-            _status.value = "Чип убран. Приложите его снова и подтвердите."
+            _status.value = "Чип убран. Приложите его снова."
             signalError()
             return
         }
@@ -2453,37 +2543,49 @@ class ChipQueueViewModel(
             LocalTime.now()
         }
         if (setsClock) beginStationCountdown(deadline, label)
-        viewModelScope.launch(Dispatchers.IO) {
-            _busy.value = true
-            try {
-                io.writeStationProgram(
-                    order,
-                    command,
-                    pending.controlNumber.takeIf { pending.program == StationProgram.Control },
-                    pending.oldPointerEnd,
-                    pending.blockCount,
-                    clock,
-                    pending.activeSpeed,
-                )
-                if (setsClock) {
-                    val current = _stationCountdown.value
-                    if (current != null && current.deadlineEpochMs == deadline) {
-                        _stationCountdown.value = current.copy(writeFinished = true)
-                    }
-                    _status.value = "На чип записана станция «$label». На нуле приложите этот чип к станции."
-                } else {
-                    _status.value = "На чип записана станция «$label». Приложите этот чип к станции."
-                    signalSuccess()
+        try {
+            io.writeStationProgram(
+                order,
+                command,
+                pending.controlNumber.takeIf { pending.program == StationProgram.Control },
+                pending.oldPointerEnd,
+                pending.blockCount,
+                clock,
+                pending.activeSpeed,
+            )
+            if (setsClock) {
+                val current = _stationCountdown.value
+                if (current != null && current.deadlineEpochMs == deadline) {
+                    _stationCountdown.value = current.copy(writeFinished = true)
                 }
-            } catch (e: Exception) {
-                if (setsClock) _stationCountdown.value = null
-                forgetChip()
-                _status.value = e.message ?: "Не удалось записать программу станции"
-                signalError()
-            } finally {
-                _busy.value = false
+                _status.value = "На чип записана станция «$label». На нуле приложите этот чип к станции."
+                bumpStationControlNumber(pending)
+            } else {
+                _status.value = "На чип записана станция «$label». Приложите этот чип к станции."
+                signalSuccess()
             }
+        } catch (e: Exception) {
+            if (setsClock) _stationCountdown.value = null
+            forgetChip()
+            _status.value = e.message ?: "Не удалось записать программу станции"
+            signalError()
         }
+    }
+
+    private fun bumpStationControlNumber(pending: StationWritePrompt) {
+        if (pending.program != StationProgram.Control || !_stationControlAutoIncrement.value) return
+        val current = pending.controlNumber ?: return
+        val reserved = setOf(CP_FINISH, CP_START, CP_CLEAR)
+        var next = current + 1
+        while (next <= 255 && next in reserved) next++
+        if (next in 1..255 && next !in reserved) {
+            _stationControlNumber.value = next.toString()
+        }
+    }
+
+    private fun stationWritesWithoutConfirm(program: StationProgram): Boolean = when (program) {
+        StationProgram.Control, StationProgram.Start, StationProgram.Finish, StationProgram.Clear -> true
+        StationProgram.Active, StationProgram.Passive, StationProgram.Battery, StationProgram.Inspect -> false
     }
 
     private fun stationSetsClock(command: StationCommand): Boolean = when (command) {
@@ -2748,6 +2850,7 @@ class ChipQueueViewModel(
         _sessionSummary.value = null
         _finishReplacePrompt.value = null
         _finishMissingPrompt.value = null
+        _finishIncompletePrompt.value = null
         _issueOverwritePrompt.value = null
         _finishNumberConflictPrompt.value = null
         _issueFillPrompt.value = null

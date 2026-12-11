@@ -5,6 +5,7 @@ import android.nfc.tech.NfcV
 import ru.rogein.chip.parse.BLOCK_COUNT
 import ru.rogein.chip.parse.BLOCK_SIZE
 import ru.rogein.chip.parse.BlockOrder
+import ru.rogein.chip.parse.FinishReadIntegrity
 import ru.rogein.chip.parse.MIN_BLOCK_COUNT
 import ru.rogein.chip.parse.SfrChipMemory
 import ru.rogein.chip.parse.SfrChipParser
@@ -69,6 +70,28 @@ class Iso15693MemoryReader {
 
     /** Блоки 3 и 4, затем 5…max(end HID, end NFC Tools). Размер чипа — из Get System Information. */
     fun readFinish(tag: Tag): ChipMemoryRead = readConnected(tag) { nfc, uid, declared ->
+        val first = try {
+            readFinishOnce(nfc, uid, declared)
+        } catch (e: Exception) {
+            try {
+                readFinishOnce(nfc, uid, declared)
+            } catch (_: Exception) {
+                throw e
+            }
+        }
+        val check = FinishReadIntegrity.check(first.blocks, first.blockCount)
+        if (check.retryBlocks.isEmpty()) return@readConnected first
+        val merged = FinishReadIntegrity.applyRetry(first.blocks, check.retryBlocks) { index ->
+            try {
+                readBlock(nfc, uid, index)
+            } catch (_: Exception) {
+                null
+            }
+        }
+        ChipMemoryRead(merged, declared)
+    }
+
+    private fun readFinishOnce(nfc: NfcV, uid: ByteArray, declared: Int): ChipMemoryRead {
         val b3 = readBlock(nfc, uid, 3)
         val b4 = readBlock(nfc, uid, 4)
         val end = maxOf(SfrChipParser.maxPointerCandidate(b4, declared), 6)
@@ -88,7 +111,7 @@ class Iso15693MemoryReader {
             }
         }
         val ready = if (lastOk + 1 < blocks.size) blocks.take(lastOk + 1) else blocks
-        ChipMemoryRead(ready, declared)
+        return ChipMemoryRead(ready, declared)
     }
 
     fun readHeader(tag: Tag): ChipMemoryRead = readConnected(tag) { nfc, uid, declared ->
