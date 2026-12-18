@@ -16,7 +16,7 @@ import ru.rogein.chip.parse.EventPackLegendFile
 import ru.rogein.chip.parse.FormatCsvRow
 import ru.rogein.chip.parse.LegendCsvRow
 import ru.rogein.chip.parse.CP_PENALTY
-import ru.rogein.chip.parse.CP_PENALTY_CHOICES
+import ru.rogein.chip.parse.isValidCpPenaltyMinutes
 import ru.rogein.chip.parse.SPORT_ORIENT
 import ru.rogein.chip.parse.ChipCellLog
 import ru.rogein.chip.parse.formatCpPenaltyMinutes
@@ -468,7 +468,7 @@ class EventStore(
             eventDao.deleteCorrection(row.id)
             rememberDeleteCorrection(syncId)
         }
-        val chosen = minutes?.takeIf { it in CP_PENALTY_CHOICES } ?: return
+        val chosen = minutes?.takeIf { isValidCpPenaltyMinutes(it) } ?: return
         val correctionId = newCorrectionId()
         eventDao.insertCorrection(
             CorrectionEntity(
@@ -504,7 +504,7 @@ class EventStore(
         cp: Int,
         minutes: Int,
     ) {
-        if (minutes !in CP_PENALTY_CHOICES) return
+        if (!isValidCpPenaltyMinutes(minutes)) return
         if (correctionId.isNotBlank() && findByCorrectionId(correctionId) != null) return
         eventDao.listCorrections()
             .filter { it.logicalId == logicalId && it.type == CP_PENALTY && payloadInt(it.payloadJson, "cp") == cp }
@@ -1487,7 +1487,7 @@ class EventStore(
                 if (row.logicalId != logicalId || row.type != CP_PENALTY) continue
                 val cp = payloadInt(row.payloadJson, "cp") ?: continue
                 val minutes = payloadInt(row.payloadJson, "minutes") ?: continue
-                if (minutes in CP_PENALTY_CHOICES) out[cp] = minutes
+                if (isValidCpPenaltyMinutes(minutes)) out[cp] = minutes
             }
             return out
         }

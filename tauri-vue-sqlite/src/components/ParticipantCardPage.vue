@@ -146,9 +146,7 @@ const courseRandomOrder = ref<number[]>([]);
 
 const isOrient = computed(() => sportKind.value === "orient" || sportKind.value === "marking");
 const isMarking = computed(() => sportKind.value === "marking");
-const penaltyCourseCps = computed(() =>
-  courseControls.value.filter((cp) => cp !== startCp.value && cp !== finishCp.value),
-);
+const selectedPenaltyCp = ref<number | null>(null);
 
 const resultIdClean = computed(() => {
   const id = Number(props.resultId);
@@ -712,6 +710,33 @@ function currentCpPenalty(cp: number): number | null {
   return Number.isFinite(minutes) && minutes > 0 ? minutes : null;
 }
 
+function canPenaltyCp(cp: number): boolean {
+  return (
+    isMarking.value &&
+    penaltyChoices.value.length > 0 &&
+    cp !== startCp.value &&
+    cp !== finishCp.value
+  );
+}
+
+function courseChipPenaltyLabel(item: { cp: number; cluster?: boolean }): string {
+  const base = courseChipLabel(item);
+  if (!canPenaltyCp(item.cp)) return base;
+  const minutes = currentCpPenalty(item.cp);
+  return minutes ? `${base}+${minutes}` : base;
+}
+
+function pickPenaltyCp(cp: number) {
+  if (!canPenaltyCp(cp)) return;
+  selectedPenaltyCp.value = selectedPenaltyCp.value === cp ? null : cp;
+}
+
+function setSelectedPenalty(minutes: number) {
+  const cp = selectedPenaltyCp.value;
+  if (cp == null) return;
+  void setCpPenalty(cp, minutes);
+}
+
 async function setCpPenalty(cp: number, minutes: number) {
   const pid = finishKeyClean.value;
   if (!pid) {
@@ -1153,23 +1178,6 @@ async function openPathWindow() {
           Добавить корректировку
         </button>
       </div>
-      <div v-if="isMarking && penaltyChoices.length && penaltyCourseCps.length" class="native-settings">
-        <p class="subtitle">Штрафные минуты на КП</p>
-        <div v-for="cp in penaltyCourseCps" :key="`pen-${cp}`" class="native-row" style="flex-wrap: wrap">
-          <span>КП {{ cp }}</span>
-          <button
-            v-for="min in penaltyChoices"
-            :key="`pen-${cp}-${min}`"
-            type="button"
-            class="sport-kind-btn"
-            :class="{ active: currentCpPenalty(cp) === min }"
-            :disabled="busy || !finishKeyClean"
-            @click="setCpPenalty(cp, min)"
-          >
-            +{{ min }}
-          </button>
-        </div>
-      </div>
       <p v-if="isOrient" class="subtitle">
         Добавление КП — если станция не сработала, но участник доказал, что отмечался.
         Время на чип не пишется: результат и исключения перегонов считаются только между реальными отметками.
@@ -1262,9 +1270,10 @@ async function openPathWindow() {
           <tr v-if="isOrient && courseProgress.length">
             <th>Порядок дистанции</th>
             <td class="course-seq-cell">
-              <div class="course-chip-row">
+              <div class="course-chip-row" :class="{ 'marking-seq': isMarking }">
                 <template v-for="(item, idx) in courseProgress" :key="`cp-${idx}-${item.cp}`">
-                  <span
+                  <button
+                    type="button"
                     class="course-chip"
                     :class="{
                       muted: !item.taken && !item.punched,
@@ -1272,11 +1281,15 @@ async function openPathWindow() {
                       added: item.added,
                       blocker: item.blocker,
                       cluster: item.cluster,
+                      'penalty-target': canPenaltyCp(item.cp),
+                      'penalty-selected': selectedPenaltyCp === item.cp,
+                      'has-penalty': canPenaltyCp(item.cp) && currentCpPenalty(item.cp) != null,
                     }"
                     :title="courseCpTitle(item)"
+                    @click="pickPenaltyCp(item.cp)"
                   >
-                    <span class="course-chip-num">{{ courseChipLabel(item) }}</span>
-                  </span>
+                    <span class="course-chip-num">{{ courseChipPenaltyLabel(item) }}</span>
+                  </button>
                   <span
                     v-if="idx < courseProgress.length - 1"
                     class="course-seq-arrow"
@@ -1284,6 +1297,26 @@ async function openPathWindow() {
                   >{{ courseSeqSeparator(courseRandomOrder, idx) }}</span>
                 </template>
               </div>
+              <div
+                v-if="isMarking && selectedPenaltyCp != null && penaltyChoices.length"
+                class="penalty-min-row"
+              >
+                <span class="penalty-min-cp">КП {{ selectedPenaltyCp }}</span>
+                <button
+                  v-for="min in penaltyChoices"
+                  :key="`pen-${selectedPenaltyCp}-${min}`"
+                  type="button"
+                  class="penalty-min-btn"
+                  :class="{ active: selectedPenaltyCp != null && currentCpPenalty(selectedPenaltyCp) === min }"
+                  :disabled="busy || !finishKeyClean"
+                  @click="setSelectedPenalty(min)"
+                >
+                  +{{ min }}
+                </button>
+              </div>
+              <p v-if="isMarking && penaltyChoices.length" class="subtitle">
+                Нажми КП, затем минуты. Старт и финиш без штрафа.
+              </p>
               <p v-if="firstMissedCp != null" class="subtitle">
                 Дистанция оборвалась на КП {{ firstMissedCp }}
                 <template v-if="missingCourseCps.length > 1">

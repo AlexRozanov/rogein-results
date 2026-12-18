@@ -250,6 +250,53 @@ button:disabled {
   cursor: default;
 }
 
+.penalty-min-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  align-items: center;
+}
+
+.penalty-min-btn {
+  flex: 0 0 auto;
+  min-width: 48px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid #475569;
+  border-radius: 10px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.penalty-min-btn:hover:not(:disabled) {
+  border-color: #93c5fd;
+}
+
+.penalty-min-btn.active {
+  border-color: #93c5fd;
+  background: #1e3a5f;
+}
+
+.penalty-min-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.penalty-min-custom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.penalty-min-custom input {
+  width: 88px;
+  min-height: 44px;
+}
+
 .native-settings label {
   display: flex;
   align-items: center;
@@ -1657,12 +1704,51 @@ button.active {
   background: transparent;
   padding: 0;
   min-height: 28px;
+  font: inherit;
+  color: inherit;
   cursor: grab;
   user-select: none;
 }
 
 .course-chip.dragging {
   opacity: 0.35;
+}
+
+.course-chip.penalty-target {
+  cursor: pointer;
+}
+
+.course-chip.penalty-target .course-chip-num {
+  cursor: pointer;
+}
+
+.course-chip-row.marking-seq .course-chip-num {
+  font-size: 18px;
+  line-height: 1.2;
+  padding: 3px 7px;
+  border-radius: 8px;
+}
+
+.course-chip.penalty-selected .course-chip-num,
+.course-chip.penalty-selected.muted .course-chip-num,
+.course-chip.penalty-selected.blocker .course-chip-num,
+.course-chip.penalty-selected.out-of-order .course-chip-num,
+.course-chip.penalty-selected.has-penalty .course-chip-num {
+  background: #2563eb;
+  color: #fff;
+  box-shadow: none;
+  font-style: normal;
+}
+
+.course-chip.has-penalty:not(.penalty-selected) .course-chip-num {
+  color: #fbbf24;
+}
+
+.penalty-min-cp {
+  font-weight: 700;
+  font-size: 18px;
+  color: #e2e8f0;
+  margin-right: 4px;
 }
 
 .course-chip-num {

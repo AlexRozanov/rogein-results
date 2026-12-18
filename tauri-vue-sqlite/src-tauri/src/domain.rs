@@ -3,7 +3,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 
-use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Utc};
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Utc};
 use csv::StringRecord;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use rusqlite::functions::FunctionFlags;
@@ -1930,20 +1930,94 @@ fn find_phone_finish_ids(
     Ok(ids)
 }
 
+const SECONDS_PER_DAY: i64 = 24 * 3600;
+const BROKEN_PUNCH_GAP_SECONDS: i64 = 2 * 3600;
+
+fn clock_secs(time: NaiveTime) -> i64 {
+    time.num_seconds_from_midnight() as i64
+}
+
+fn clock_gap_short_seconds(previous: i64, clock: i64) -> i64 {
+    let raw = (clock - previous).abs();
+    raw.min(SECONDS_PER_DAY - raw)
+}
+
+fn is_broken_punch_gap(previous: i64, clock: i64) -> bool {
+    clock_gap_short_seconds(previous, clock) > BROKEN_PUNCH_GAP_SECONDS
+}
+
+fn punch_clock_step(previous: i64, clock: i64) -> Option<i64> {
+    if is_broken_punch_gap(previous, clock) {
+        return None;
+    }
+    let raw = clock - previous;
+    let wrapped = raw + SECONDS_PER_DAY;
+    Some(if raw >= 0 && raw <= BROKEN_PUNCH_GAP_SECONDS {
+        raw
+    } else if raw < 0 && wrapped <= BROKEN_PUNCH_GAP_SECONDS {
+        wrapped
+    } else if raw < 0 {
+        0
+    } else {
+        clock_gap_short_seconds(previous, clock)
+    })
+}
+
 fn stamp_clock_times(start_date: NaiveDate, clocks: &[NaiveTime]) -> Vec<NaiveDateTime> {
-    let mut day = start_date;
-    let mut prev: Option<NaiveTime> = None;
     let mut out = Vec::with_capacity(clocks.len());
+    let mut prev_clock: Option<i64> = None;
+    let mut prev_abs: Option<NaiveDateTime> = None;
     for clock in clocks {
-        if let Some(previous) = prev {
-            if *clock < previous {
-                day = day
-                    .checked_add_signed(Duration::days(1))
-                    .unwrap_or(day);
+        let clock_s = clock_secs(*clock);
+        match (prev_clock, prev_abs) {
+            (Some(previous), Some(previous_abs)) => {
+                if let Some(step) = punch_clock_step(previous, clock_s) {
+                    let abs = previous_abs + Duration::seconds(step);
+                    out.push(abs);
+                    prev_clock = Some(clock_s);
+                    prev_abs = Some(abs);
+                } else {
+                    out.push(previous_abs.date().and_time(*clock));
+                }
+            }
+            _ => {
+                let abs = start_date.and_time(*clock);
+                out.push(abs);
+                prev_clock = Some(clock_s);
+                prev_abs = Some(abs);
             }
         }
-        prev = Some(*clock);
-        out.push(day.and_time(*clock));
+    }
+    out
+}
+
+fn normalize_mark_clocks(marks: &[Mark]) -> Vec<Mark> {
+    let mut ordered = marks.to_vec();
+    ordered.sort_by_key(|m| (m.seq, m.mark_time, m.cp_number));
+    let mut out = Vec::with_capacity(ordered.len());
+    let mut prev_clock: Option<i64> = None;
+    let mut prev_abs: Option<NaiveDateTime> = None;
+    for mark in ordered {
+        let clock_s = clock_secs(mark.mark_time.time());
+        match (prev_clock, prev_abs) {
+            (Some(previous), Some(previous_abs)) => {
+                let Some(step) = punch_clock_step(previous, clock_s) else {
+                    continue;
+                };
+                let abs = previous_abs + Duration::seconds(step);
+                out.push(Mark {
+                    mark_time: abs,
+                    ..mark
+                });
+                prev_clock = Some(clock_s);
+                prev_abs = Some(abs);
+            }
+            _ => {
+                prev_clock = Some(clock_s);
+                prev_abs = Some(mark.mark_time);
+                out.push(mark);
+            }
+        }
     }
     out
 }
@@ -3930,7 +4004,7 @@ fn recalculate_tx(tx: &Transaction<'_>) -> Result<(), String> {
         let manual_corrections = load_manual_corrections(tx, finish_id)?;
         apply_legacy_corrections(tx, finish_id, &mut marks, &mut exclusion_rules)?;
         apply_manual_mark_corrections(&mut marks, &manual_corrections);
-        marks.sort_by_key(|m| (m.mark_time, m.seq));
+        marks = normalize_mark_clocks(&marks);
         let has_dup_seq = marks_have_duplicate_seq(&marks);
         let start_names = start_by_bib.get(&bib_match_key(&bib)).cloned().unwrap_or_default();
         let duplicate_finish_bib = finish_bib_counts.get(&bib_match_key(&bib)).copied().unwrap_or(0) > 1;
@@ -4249,7 +4323,7 @@ fn recalculate_orient_tx(
             .unwrap_or_default();
         let required = required_def.controls.clone();
         let add_cp_counts = orient_add_cp_counts(&manual_corrections, &required);
-        marks.sort_by_key(|m| (m.mark_time, m.seq));
+        marks = normalize_mark_clocks(&marks);
         let exclusion_rules =
             load_leg_exclusion_rules(tx, participant.id, &participant.participant_id)?;
         let course_id = course_ids.get(&course_key(&course_name)).copied();
@@ -4285,6 +4359,7 @@ fn calculate_orient_result(
     exclusion_rules: &[ExclusionRule],
     add_cp_counts: &HashMap<i64, usize>,
 ) -> ResultCalc {
+    let marks = normalize_mark_clocks(marks);
     let mut diagnostics: Vec<String> = Vec::new();
     let course_name = course_name.trim();
     let required_def: Option<CourseDef> = if course_name.is_empty() {
@@ -4678,6 +4753,7 @@ fn calculate_result(
             diagnostics: vec!["did_not_finish".to_string()],
         });
     }
+    let marks = normalize_mark_clocks(marks);
     let mut diagnostics: Vec<String> = Vec::new();
     let control_seconds = settings.control_minutes * 60;
     let dq_seconds = (settings.control_minutes + settings.dq_minutes) * 60;
@@ -4697,7 +4773,7 @@ fn calculate_result(
                 &[]
             }
         },
-        _ => marks,
+        _ => &marks,
     };
 
     if effective_marks.is_empty() {
@@ -5828,7 +5904,12 @@ pub fn is_marking_kind(kind: &str) -> bool {
     )
 }
 
-const CP_PENALTY_CHOICES: [i64; 6] = [1, 2, 3, 4, 5, 10];
+const CP_PENALTY_MIN: i64 = 1;
+const CP_PENALTY_MAX: i64 = 99;
+
+fn is_valid_cp_penalty_minutes(n: i64) -> bool {
+    (CP_PENALTY_MIN..=CP_PENALTY_MAX).contains(&n)
+}
 
 pub fn parse_cp_penalty_minutes(raw: &str) -> Vec<i64> {
     let text = raw.trim();
@@ -5844,7 +5925,7 @@ pub fn parse_cp_penalty_minutes(raw: &str) -> Vec<i64> {
     };
     let mut out = Vec::new();
     for n in values {
-        if CP_PENALTY_CHOICES.contains(&n) && !out.contains(&n) {
+        if is_valid_cp_penalty_minutes(n) && !out.contains(&n) {
             out.push(n);
         }
     }
@@ -5855,7 +5936,7 @@ pub fn parse_cp_penalty_minutes(raw: &str) -> Vec<i64> {
 fn format_cp_penalty_minutes(values: &[i64]) -> String {
     let mut out = Vec::new();
     for &n in values {
-        if CP_PENALTY_CHOICES.contains(&n) && !out.contains(&n) {
+        if is_valid_cp_penalty_minutes(n) && !out.contains(&n) {
             out.push(n);
         }
     }
@@ -12239,7 +12320,7 @@ pub fn query_participant_details(
         apply_legacy_corrections(&tx, fid, &mut corrected_marks, &mut exclusion_rules)?;
         let manual_corrections = load_manual_corrections(&tx, fid)?;
         apply_manual_mark_corrections(&mut corrected_marks, &manual_corrections);
-        corrected_marks.sort_by_key(|m| (m.mark_time, m.seq));
+        corrected_marks = normalize_mark_clocks(&corrected_marks);
         (raw_marks, corrected_marks, exclusion_rules)
     } else {
         (Vec::new(), Vec::new(), Vec::new())
@@ -12646,8 +12727,8 @@ pub fn add_cp_penalty_correction(
     if minutes <= 0 {
         return Ok(());
     }
-    if !CP_PENALTY_CHOICES.contains(&minutes) {
-        return Err("Допустимые штрафные минуты: 1, 2, 3, 4, 5, 10".to_string());
+    if !is_valid_cp_penalty_minutes(minutes) {
+        return Err("Штрафные минуты: целое число от 1 до 99".to_string());
     }
     if !settings.cp_penalty_minutes.is_empty() && !settings.cp_penalty_minutes.contains(&minutes) {
         return Err("Эти минуты не входят в список старта".to_string());
@@ -12972,7 +13053,7 @@ pub fn analyze_cp_station_remap(
         apply_legacy_corrections(&tx, finish_id, &mut marks, &mut exclusion_rules)?;
         let manual_corrections = load_manual_corrections(&tx, finish_id)?;
         apply_manual_mark_corrections(&mut marks, &manual_corrections);
-        marks.sort_by_key(|m| (m.mark_time, m.seq));
+        marks = normalize_mark_clocks(&marks);
         tx.commit()
             .map_err(|e| format!("commit remap analyze tx: {e}"))?;
 
@@ -14220,11 +14301,13 @@ mod tests {
         lookup_field_correction, remember_field_correction, store_field_op,
         delete_correction_entry,
         FormatCpTypeRuleInput,
-        list_courses, orient_course_legs, orient_start_punch_kind, parse_logical_bib, parse_time,
+        list_courses, orient_course_legs, orient_start_punch_kind, parse_cp_penalty_minutes, parse_logical_bib, parse_time,
         query_participant_details, query_results, query_start_protocol, recalculate, register_search_functions, resolve_orient_leg_to,
         STATUS_DNS, STATUS_DNF, STATUS_DQ, STATUS_OK,
-        set_setting_value, suggested_start_time, ExclusionRule, Mark, Settings,
+        set_setting_value, suggested_start_time, stamp_clock_times, normalize_mark_clocks,
+        ExclusionRule, Mark, Settings,
     };
+    use chrono::{Duration, NaiveDate, NaiveTime};
     use rusqlite::Connection;
     use std::collections::{HashMap, HashSet};
 
@@ -14233,6 +14316,69 @@ mod tests {
         init_db(&conn).expect("init db");
         ensure_schema_extras(&conn).expect("schema extras");
         conn
+    }
+
+    #[test]
+    fn parse_cp_penalty_minutes_keeps_custom_values() {
+        assert_eq!(parse_cp_penalty_minutes("[1,3]"), vec![1, 3]);
+        assert_eq!(parse_cp_penalty_minutes("[7,10]"), vec![7, 10]);
+        assert!(parse_cp_penalty_minutes("[0,100]").is_empty());
+    }
+
+    #[test]
+    fn stamp_clock_keeps_midnight_and_leaves_broken_on_same_day() {
+        let date = NaiveDate::from_ymd_opt(2026, 12, 18).unwrap();
+        let t = |h, m, s| NaiveTime::from_hms_opt(h, m, s).unwrap();
+        let stamped = stamp_clock_times(date, &[t(23, 59, 29), t(0, 0, 14)]);
+        assert_eq!(stamped[1] - stamped[0], Duration::seconds(45));
+
+        let broken = stamp_clock_times(date, &[t(10, 1, 0), t(6, 57, 0), t(10, 2, 0)]);
+        assert_eq!(broken[1].date(), date);
+        assert_eq!(broken[2] - broken[0], Duration::seconds(60));
+    }
+
+    #[test]
+    fn midnight_finish_is_not_missing() {
+        let date = "2026-12-18";
+        let marks = vec![
+            Mark {
+                cp_number: 241,
+                mark_time: parse_time(&format!("{date} 23:59:00")).unwrap(),
+                seq: 1,
+            },
+            Mark {
+                cp_number: 31,
+                mark_time: parse_time(&format!("{date} 23:59:30")).unwrap(),
+                seq: 2,
+            },
+            Mark {
+                cp_number: 240,
+                mark_time: parse_time(&format!("{date} 00:00:14")).unwrap(),
+                seq: 3,
+            },
+        ];
+        let mut courses = HashMap::new();
+        courses.insert(
+            "d1".to_string(),
+            CourseDef {
+                controls: vec![31],
+                random_order: vec![0],
+            },
+        );
+        let calc = calculate_orient_result(
+            &marks,
+            &orient_settings(120),
+            "D1",
+            None,
+            &courses,
+            &HashSet::new(),
+            &[],
+            &HashMap::new(),
+        );
+        assert_eq!(calc.status, STATUS_OK);
+        assert_eq!(calc.elapsed_seconds, 74);
+        let kept = normalize_mark_clocks(&marks);
+        assert_eq!(kept.len(), 3);
     }
 
     #[test]

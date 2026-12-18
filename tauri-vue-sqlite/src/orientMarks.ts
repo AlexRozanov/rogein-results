@@ -13,7 +13,12 @@ export type OrientMarkRow = {
   added?: boolean;
 };
 
-export type ServicePunchFlag = "none" | "outside_window" | "extra" | "out_of_order";
+export type ServicePunchFlag =
+  | "none"
+  | "outside_window"
+  | "extra"
+  | "out_of_order"
+  | "broken_clock";
 
 export type ServicePunchRow = {
   index: number;
@@ -84,9 +89,94 @@ export function servicePunchFlagLabel(flag: ServicePunchFlag): string {
       return "лишняя";
     case "out_of_order":
       return "не по порядку";
+    case "broken_clock":
+      return "битые часы";
     default:
       return "";
   }
+}
+
+const SECONDS_PER_DAY = 24 * 3600;
+const BROKEN_PUNCH_GAP_SECONDS = 2 * 3600;
+
+function clockSecsFromMark(mark: OrientMarkRow): number | null {
+  const m = String(mark.mark_time || "").match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  const s = Number(m[3] ?? 0);
+  if (![h, min, s].every((n) => Number.isFinite(n))) return null;
+  if (h > 23 || min > 59 || s > 59) return null;
+  return h * 3600 + min * 60 + s;
+}
+
+function clockGapShort(previous: number, clock: number): number {
+  const raw = Math.abs(clock - previous);
+  return Math.min(raw, SECONDS_PER_DAY - raw);
+}
+
+function punchClockStep(previous: number, clock: number): number | null {
+  if (clockGapShort(previous, clock) > BROKEN_PUNCH_GAP_SECONDS) return null;
+  const raw = clock - previous;
+  const wrapped = raw + SECONDS_PER_DAY;
+  if (raw >= 0 && raw <= BROKEN_PUNCH_GAP_SECONDS) return raw;
+  if (raw < 0 && wrapped <= BROKEN_PUNCH_GAP_SECONDS) return wrapped;
+  if (raw < 0) return 0;
+  return clockGapShort(previous, clock);
+}
+
+function punchClockKey(mark: OrientMarkRow): string {
+  return `${mark.seq}|${mark.cp_number}|${clockSecsFromMark(mark) ?? ""}|${mark.added ? 1 : 0}`;
+}
+
+function addSecondsToMarkTime(markTime: string, step: number): string {
+  const ms = parseMarkMs(markTime);
+  if (ms == null) return markTime;
+  const next = new Date(ms + step * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${next.getFullYear()}-${pad(next.getMonth() + 1)}-${pad(next.getDate())} ${pad(next.getHours())}:${pad(next.getMinutes())}:${pad(next.getSeconds())}`;
+  if (markTime.includes("T")) return stamp.replace(" ", "T");
+  if (markTime.includes("-")) return stamp;
+  return `${pad(next.getHours())}:${pad(next.getMinutes())}:${pad(next.getSeconds())}`;
+}
+
+function normalizePunchClocks(marks: OrientMarkRow[]): OrientMarkRow[] {
+  const ordered = chipMarkOrder(marks);
+  const out: OrientMarkRow[] = [];
+  let prevClock: number | null = null;
+  let prevAbs: string | null = null;
+  for (const mark of ordered) {
+    const clock = clockSecsFromMark(mark);
+    if (clock == null) continue;
+    if (prevClock == null || prevAbs == null) {
+      out.push(mark);
+      prevClock = clock;
+      prevAbs = mark.mark_time;
+      continue;
+    }
+    const step = punchClockStep(prevClock, clock);
+    if (step == null) continue;
+    const abs = addSecondsToMarkTime(prevAbs, step);
+    out.push({ ...mark, mark_time: abs });
+    prevClock = clock;
+    prevAbs = abs;
+  }
+  return out;
+}
+
+function brokenPunchKeys(marks: OrientMarkRow[]): Set<string> {
+  const keys = new Set<string>();
+  let prevClock: number | null = null;
+  for (const mark of chipMarkOrder(marks)) {
+    const clock = clockSecsFromMark(mark);
+    if (clock == null) continue;
+    if (prevClock != null && punchClockStep(prevClock, clock) == null) {
+      keys.add(punchClockKey(mark));
+      continue;
+    }
+    prevClock = clock;
+  }
+  return keys;
 }
 
 function chipMarkOrder(marks: OrientMarkRow[]): OrientMarkRow[] {
@@ -129,7 +219,7 @@ function classifyMarks(
   finishCp: number,
   randomOrder: unknown = [],
 ): Array<{ mark: OrientMarkRow; kind: PunchKind }> {
-  const sorted = timeMarkOrder(marks);
+  const sorted = timeMarkOrder(normalizePunchClocks(marks));
   if (!sorted.length) return [];
   let startIdx = sorted.findIndex((m) => m.cp_number === startCp);
   if (startIdx < 0) startIdx = 0;
@@ -211,7 +301,7 @@ export function scoredPunchIndices(
   finishCp: number,
   randomOrder: unknown = [],
 ): Set<number> {
-  const sorted = timeMarkOrder(marks);
+  const sorted = timeMarkOrder(normalizePunchClocks(marks));
   const used = new Set<number>();
   if (!sorted.length) return used;
   let startIdx = sorted.findIndex((m) => m.cp_number === startCp);
@@ -275,7 +365,8 @@ export function servicePunchRows(
   randomOrder: unknown = [],
 ): ServicePunchRow[] {
   if (!marks.length) return [];
-  const byTime = timeMarkOrder(marks);
+  const broken = brokenPunchKeys(marks);
+  const byTime = timeMarkOrder(normalizePunchClocks(marks));
   let startIdx = byTime.findIndex((m) => m.cp_number === startCp);
   if (startIdx < 0) startIdx = 0;
   let finishIdx = byTime.length - 1;
@@ -289,7 +380,7 @@ export function servicePunchRows(
   const used = scoredPunchIndices(byTime, courseCps, startCp, finishCp, randomOrder);
   const flagByKey = new Map<string, ServicePunchFlag>();
   classified.forEach((row, i) => {
-    const key = `${row.mark.seq}|${row.mark.cp_number}|${row.mark.mark_time}|${row.mark.added ? 1 : 0}`;
+    const key = punchClockKey(row.mark);
     const outside = i < startIdx || i > finishIdx;
     const flag: ServicePunchFlag = outside
       ? "outside_window"
@@ -301,8 +392,10 @@ export function servicePunchRows(
     flagByKey.set(key, flag);
   });
   return chipMarkOrder(marks).map((mark, i) => {
-    const key = `${mark.seq}|${mark.cp_number}|${mark.mark_time}|${mark.added ? 1 : 0}`;
-    const flag = flagByKey.get(key) ?? "none";
+    const key = punchClockKey(mark);
+    const flag: ServicePunchFlag = broken.has(key)
+      ? "broken_clock"
+      : flagByKey.get(key) ?? "none";
     return {
       index: i + 1,
       cp: mark.cp_number,

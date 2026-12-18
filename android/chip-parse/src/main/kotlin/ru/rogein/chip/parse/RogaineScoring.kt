@@ -53,7 +53,7 @@ fun calculateRogaineResult(
     val timeStart = settings.startMode == "time"
     val startCp = settings.startCp.takeIf { it > 0 }
     val finishCp = settings.finishCp
-    val sorted = orientMarkOrder(marks)
+    val sorted = orientMarkOrder(normalizePunchClocks(marks))
     // При старте по времени номер станции в настройках не режет отметки.
     val effective = when {
         !timeStart && startCp == null -> {
@@ -167,7 +167,7 @@ fun filterCpsByFormatTypeRules(
 
 fun applyRemovedCpLegs(marks: List<OrientMark>, removedCps: Set<Int>, elapsedSeconds: Int): Int {
     if (marks.size < 2 || removedCps.isEmpty()) return elapsedSeconds
-    val sorted = orientMarkOrder(marks)
+    val sorted = orientMarkOrder(normalizePunchClocks(marks))
     val legs = HashSet<Int>()
     sorted.forEachIndexed { index, mark ->
         if (mark.cp !in removedCps) return@forEachIndexed

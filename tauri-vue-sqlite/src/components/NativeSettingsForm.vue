@@ -43,7 +43,11 @@ const form = ref<NativeSettings>({
 
 const isOrient = computed(() => form.value.sport_kind !== "rogaine");
 const isMarking = computed(() => form.value.sport_kind === "marking");
-const penaltyChoices = [1, 2, 3, 4, 5, 10];
+const penaltyPresets = [1, 2, 3];
+const penaltyCustom = ref("");
+const extraPenalties = computed(() =>
+  (form.value.cp_penalty_minutes ?? []).filter((n) => !penaltyPresets.includes(n)),
+);
 const isStationMode = computed(() => form.value.start_mode === "station");
 const isTimeMode = computed(() => form.value.start_mode === "time");
 
@@ -89,6 +93,16 @@ function togglePenalty(min: number) {
   form.value.cp_penalty_minutes = current.includes(min)
     ? current.filter((n) => n !== min)
     : [...current, min].sort((a, b) => a - b);
+}
+
+function addPenaltyCustom() {
+  const n = Number(String(penaltyCustom.value || "").trim());
+  if (!Number.isInteger(n) || n < 1 || n > 99) return;
+  const current = form.value.cp_penalty_minutes ?? [];
+  if (!current.includes(n)) {
+    form.value.cp_penalty_minutes = [...current, n].sort((a, b) => a - b);
+  }
+  penaltyCustom.value = "";
 }
 
 function submit() {
@@ -150,18 +164,47 @@ function submit() {
     </button>
   </div>
   <div v-if="isMarking" class="native-settings">
-    <p class="subtitle">Штрафные минуты на КП. Судья ставит их в карточке участника. Старт и финиш без штрафа.</p>
-    <div class="sport-kind-row">
+    <p class="subtitle">Штрафные минуты на КП. Судья ставит их в карточке участника. Старт и финиш без штрафа. 1, 2 и 3 — кнопками, другое число — в поле.</p>
+    <div class="penalty-min-row">
       <button
-        v-for="min in penaltyChoices"
+        v-for="min in penaltyPresets"
         :key="min"
         type="button"
-        class="sport-kind-btn"
+        class="penalty-min-btn"
         :class="{ active: (form.cp_penalty_minutes ?? []).includes(min) }"
         :disabled="busy"
         @click="togglePenalty(min)"
       >
         {{ min }}
+      </button>
+      <button
+        v-for="min in extraPenalties"
+        :key="'extra-' + min"
+        type="button"
+        class="penalty-min-btn active"
+        :disabled="busy"
+        @click="togglePenalty(min)"
+      >
+        {{ min }}
+      </button>
+      <label class="penalty-min-custom">
+        Другие:
+        <input
+          v-model="penaltyCustom"
+          type="number"
+          min="1"
+          max="99"
+          :disabled="busy"
+          @keydown.enter.prevent="addPenaltyCustom"
+        />
+      </label>
+      <button
+        type="button"
+        class="penalty-min-btn"
+        :disabled="busy"
+        @click="addPenaltyCustom"
+      >
+        Добавить
       </button>
     </div>
   </div>

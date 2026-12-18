@@ -543,6 +543,63 @@ class OrientScoringTest {
     }
 
     @Test
+    fun midnightFinishStaysInResult() {
+        val calc = calculateOrientResult(
+            listOf(
+                mark(241, 23, 59, seq = 0),
+                mark(31, 23, 59, seq = 1).copy(seconds = 23 * 3600 + 59 * 60 + 30),
+                mark(240, 0, 0, seq = 2).copy(seconds = 14),
+            ),
+            OrientSettings(241, 240, 120),
+            "D1",
+            mapOf("d1" to listOf(31)),
+            emptySet(),
+            emptyList(),
+            emptyMap(),
+        )
+        assertEquals(STATUS_OK, calc.status)
+        assertEquals(1, calc.taken)
+        assertEquals(74, calc.elapsedSeconds)
+    }
+
+    @Test
+    fun brokenCellWithNineHourJumpIsSkipped() {
+        val calc = calculateOrientResult(
+            listOf(
+                mark(241, 10, 0, seq = 0),
+                mark(31, 10, 1, seq = 1),
+                mark(57, 6, 57, seq = 2),
+                mark(32, 10, 2, seq = 3),
+                mark(240, 10, 3, seq = 4),
+            ),
+            OrientSettings(241, 240, 120),
+            "D1",
+            mapOf("d1" to listOf(31, 32)),
+            emptySet(),
+            emptyList(),
+            emptyMap(),
+        )
+        assertEquals(STATUS_OK, calc.status)
+        assertEquals(2, calc.taken)
+        assertEquals(3 * 60, calc.elapsedSeconds)
+        val rows = servicePunchRows(
+            listOf(
+                mark(241, 10, 0, seq = 0),
+                mark(31, 10, 1, seq = 1),
+                mark(57, 6, 57, seq = 2),
+                mark(32, 10, 2, seq = 3),
+                mark(240, 10, 3, seq = 4),
+            ),
+            listOf(31, 32),
+            241,
+            240,
+        )
+        assertEquals(ServicePunchFlag.BrokenClock, rows[2].flag)
+        assertTrue(rows[2].discarded)
+        assertEquals(ServicePunchFlag.None, rows[4].flag)
+    }
+
+    @Test
     fun uniqueCourseCopyNameAddsCopySuffix() {
         assertEquals("D1 (копия)", uniqueCourseCopyName("D1", listOf("D1", "D2")))
         assertEquals("D1 (копия 2)", uniqueCourseCopyName("D1", listOf("D1", "D1 (копия)")))

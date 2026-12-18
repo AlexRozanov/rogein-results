@@ -4,7 +4,12 @@ import org.json.JSONArray
 
 const val CP_PENALTY = "cp_penalty"
 
-val CP_PENALTY_CHOICES: List<Int> = listOf(1, 2, 3, 4, 5, 10)
+const val CP_PENALTY_MIN = 1
+const val CP_PENALTY_MAX = 99
+
+val CP_PENALTY_PRESETS: List<Int> = listOf(1, 2, 3)
+
+fun isValidCpPenaltyMinutes(n: Int): Boolean = n in CP_PENALTY_MIN..CP_PENALTY_MAX
 
 fun parseCpPenaltyMinutes(raw: String?): List<Int> {
     val text = raw.orEmpty().trim()
@@ -18,20 +23,20 @@ fun parseCpPenaltyMinutes(raw: String?): List<Int> {
         }
         for (i in 0 until arr.length()) {
             val n = arr.optInt(i, 0)
-            if (n in CP_PENALTY_CHOICES && n !in values) values += n
+            if (isValidCpPenaltyMinutes(n) && n !in values) values += n
         }
-        return values
+        return values.sorted()
     }
     for (part in text.split(',', ';', ' ', '\n')) {
         val n = part.trim().toIntOrNull() ?: continue
-        if (n in CP_PENALTY_CHOICES && n !in values) values += n
+        if (isValidCpPenaltyMinutes(n) && n !in values) values += n
     }
-    return values
+    return values.sorted()
 }
 
 fun formatCpPenaltyMinutes(values: Collection<Int>): String {
     val arr = JSONArray()
-    values.filter { it in CP_PENALTY_CHOICES }.distinct().sorted().forEach { arr.put(it) }
+    values.filter { isValidCpPenaltyMinutes(it) }.distinct().sorted().forEach { arr.put(it) }
     return arr.toString()
 }
 

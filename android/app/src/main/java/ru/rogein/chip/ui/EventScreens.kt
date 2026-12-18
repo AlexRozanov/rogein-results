@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
@@ -190,7 +192,8 @@ import ru.rogein.chip.parse.formatBirthDateDot
 import ru.rogein.chip.parse.parseBirthDateParts
 import ru.rogein.chip.parse.RogaineCpTypeRule
 import ru.rogein.chip.parse.CP_PENALTY
-import ru.rogein.chip.parse.CP_PENALTY_CHOICES
+import ru.rogein.chip.parse.CP_PENALTY_PRESETS
+import ru.rogein.chip.parse.isValidCpPenaltyMinutes
 import ru.rogein.chip.parse.SPORT_ORIENT
 import ru.rogein.chip.parse.isMarking
 import ru.rogein.chip.parse.isRogaine
@@ -3289,6 +3292,7 @@ private fun ResultProtocolRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ResultRowDetails(
     row: ScoredResult,
@@ -3393,32 +3397,93 @@ private fun ResultRowDetails(
             style = MaterialTheme.typography.bodySmall,
         )
         val penaltyMap = remember(id, corrections) { EventStore.cpPenaltyByCp(id, corrections) }
-        if (marking && id != null && penaltyChoices.isNotEmpty()) {
-            val courseCps = required.filter { it != startCp && it != finishCp }
-            if (courseCps.isNotEmpty()) {
-                Text("Штрафные минуты на КП", color = Muted, style = MaterialTheme.typography.bodySmall)
-                courseCps.forEach { cp ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            "КП $cp",
-                            modifier = Modifier.width(56.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        penaltyChoices.forEach { min ->
-                            FilterChip(
-                                selected = penaltyMap[cp] == min,
-                                onClick = {
-                                    onSetCpPenalty(id, cp, if (penaltyMap[cp] == min) null else min)
-                                },
-                                label = { Text("+$min") },
+        val courseSeq = remember(expanded, required, addCounts, requiredRandom) {
+            courseProgress(expanded.map { it.cp }, required, addCounts, requiredRandom)
+        }
+        val clusterGroups = remember(requiredRandom, required.size) {
+            parseClusterGroups(requiredRandom, required.size)
+        }
+        var penaltyCp by remember { mutableStateOf<Int?>(null) }
+        if (marking && courseSeq.isNotEmpty()) {
+            Text("Порядок дистанции", color = Muted, style = MaterialTheme.typography.bodySmall)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                courseSeq.forEachIndexed { index, item ->
+                    val canPenalty = id != null &&
+                        penaltyChoices.isNotEmpty() &&
+                        item.cp != startCp &&
+                        item.cp != finishCp
+                    val minutes = if (canPenalty) penaltyMap[item.cp] else null
+                    val label = buildString {
+                        append(item.cp)
+                        if (minutes != null) append("+$minutes")
+                    }
+                    val selected = penaltyCp == item.cp
+                    Text(
+                        text = label,
+                        color = when {
+                            selected -> MaterialTheme.colorScheme.onPrimary
+                            minutes != null -> Warn
+                            item.blocker -> Danger
+                            !item.taken -> Muted
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.primary
+                                else Color.Transparent,
                             )
-                        }
+                            .clickable(enabled = canPenalty) {
+                                penaltyCp = if (penaltyCp == item.cp) null else item.cp
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                    if (index < courseSeq.lastIndex) {
+                        val group = clusterGroups.getOrElse(index) { 0 }
+                        Text(
+                            if (group > 0 && group == clusterGroups.getOrElse(index + 1) { 0 }) "·" else "→",
+                            color = Muted,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
                     }
                 }
+            }
+            val selected = penaltyCp
+            if (id != null && selected != null && penaltyChoices.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        "КП $selected",
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    penaltyChoices.forEach { min ->
+                        FilterChip(
+                            selected = penaltyMap[selected] == min,
+                            onClick = {
+                                onSetCpPenalty(id, selected, if (penaltyMap[selected] == min) null else min)
+                            },
+                            label = { Text("+$min") },
+                        )
+                    }
+                }
+            }
+            if (penaltyChoices.isNotEmpty()) {
+                Text(
+                    "Нажми КП, затем минуты. Старт и финиш без штрафа.",
+                    color = Muted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
         if (row.calc.diagnostics.isNotEmpty()) {
@@ -3921,7 +3986,7 @@ private fun ServicePunchLine(row: ServicePunchRow) {
         color = when (row.flag) {
             ServicePunchFlag.None -> Color.Unspecified
             ServicePunchFlag.OutOfOrder -> Danger
-            ServicePunchFlag.OutsideWindow, ServicePunchFlag.Extra -> Warn
+            ServicePunchFlag.OutsideWindow, ServicePunchFlag.Extra, ServicePunchFlag.BrokenClock -> Warn
         },
         style = MaterialTheme.typography.bodySmall.copy(
             textDecoration = if (row.discarded) TextDecoration.LineThrough else TextDecoration.None,
@@ -4840,6 +4905,7 @@ fun PublishScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EventSettingsScreen(
     settings: EventSettings,
@@ -4868,6 +4934,16 @@ fun EventSettingsScreen(
     var penaltyChoices by remember(settings.cpPenaltyMinutes) {
         mutableStateOf(settings.cpPenaltyMinutes.toSet())
     }
+    var penaltyCustom by remember { mutableStateOf("") }
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun addCustomPenalty() {
+        val n = penaltyCustom.toIntOrNull() ?: return
+        if (!isValidCpPenaltyMinutes(n)) return
+        penaltyChoices = penaltyChoices + n
+        penaltyCustom = ""
+        keyboard?.hide()
+    }
+    val extraPenalties = penaltyChoices.filter { it !in CP_PENALTY_PRESETS }.sorted()
     val timeStart = startMode == "time"
     Column(
         modifier = Modifier
@@ -4886,11 +4962,12 @@ fun EventSettingsScreen(
         )
         if (marking) {
             Text("Штрафные минуты", style = MaterialTheme.typography.labelLarge)
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                CP_PENALTY_CHOICES.forEach { min ->
+                CP_PENALTY_PRESETS.forEach { min ->
                     FilterChip(
                         selected = min in penaltyChoices,
                         onClick = {
@@ -4899,9 +4976,36 @@ fun EventSettingsScreen(
                         label = { Text("$min") },
                     )
                 }
+                extraPenalties.forEach { min ->
+                    FilterChip(
+                        selected = true,
+                        onClick = { penaltyChoices = penaltyChoices - min },
+                        label = { Text("$min") },
+                    )
+                }
             }
+            OutlinedTextField(
+                value = penaltyCustom,
+                onValueChange = { penaltyCustom = it.filter { ch -> ch.isDigit() }.take(2) },
+                singleLine = true,
+                label = { Text("Другие минуты") },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { addCustomPenalty() }),
+                trailingIcon = {
+                    IconButton(
+                        onClick = { addCustomPenalty() },
+                        enabled = penaltyCustom.toIntOrNull()?.let { isValidCpPenaltyMinutes(it) } == true,
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Добавить")
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
             Text(
-                "Судья в итогах ставит эти минуты на КП дистанции, кроме старта и финиша. Пустой список — без штрафов.",
+                "1, 2 и 3 — кнопками. Другое число — в поле, затем готово. Судья ставит эти минуты на КП дистанции, кроме старта и финиша. Пустой список — без штрафов.",
                 color = Muted,
             )
         }

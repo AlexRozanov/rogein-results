@@ -1,7 +1,5 @@
 package ru.rogein.chip.parse
 
-import java.util.IdentityHashMap
-
 data class OrientMark(
     val cp: Int,
     val seconds: Int,
@@ -137,6 +135,80 @@ fun punchLegSeconds(previous: Int, current: Int): Int {
     return delta.coerceAtLeast(0)
 }
 
+const val SECONDS_PER_DAY = 24 * 3600
+
+/** Adjacent punch gap longer than this is a broken cell, not midnight. */
+const val BROKEN_PUNCH_GAP_SECONDS = 2 * 3600
+
+fun clockDaySeconds(seconds: Int): Int {
+    var day = seconds % SECONDS_PER_DAY
+    if (day < 0) day += SECONDS_PER_DAY
+    return day
+}
+
+fun clockGapShortSeconds(previousClock: Int, clock: Int): Int {
+    val raw = kotlin.math.abs(clock - previousClock)
+    return minOf(raw, SECONDS_PER_DAY - raw)
+}
+
+fun isBrokenPunchGap(previousClock: Int, clock: Int): Boolean =
+    clockGapShortSeconds(previousClock, clock) > BROKEN_PUNCH_GAP_SECONDS
+
+/**
+ * Chip order. Skips cells whose short clock gap to the previous kept punch
+ * exceeds two hours. Midnight wraps add 24h so later scoring can sort by time.
+ */
+fun normalizePunchClocks(marks: List<OrientMark>): List<OrientMark> {
+    if (marks.isEmpty()) return emptyList()
+    val out = ArrayList<OrientMark>(marks.size)
+    var prevAbs: Int? = null
+    var prevClock: Int? = null
+    for (mark in chipMarkOrder(marks)) {
+        val clock = clockDaySeconds(mark.seconds)
+        val previousClock = prevClock
+        val previousAbs = prevAbs
+        if (previousClock == null || previousAbs == null) {
+            out += mark.copy(seconds = clock)
+            prevAbs = clock
+            prevClock = clock
+            continue
+        }
+        if (isBrokenPunchGap(previousClock, clock)) continue
+        val raw = clock - previousClock
+        val absRaw = kotlin.math.abs(raw)
+        val wrapped = raw + SECONDS_PER_DAY
+        val step = when {
+            raw >= 0 && raw <= BROKEN_PUNCH_GAP_SECONDS -> raw
+            raw < 0 && wrapped <= BROKEN_PUNCH_GAP_SECONDS -> wrapped
+            raw < 0 -> 0
+            else -> clockGapShortSeconds(previousClock, clock)
+        }
+        val abs = previousAbs + step
+        out += mark.copy(seconds = abs)
+        prevAbs = abs
+        prevClock = clock
+    }
+    return out
+}
+
+fun brokenPunchKeys(marks: List<OrientMark>): Set<String> {
+    val keys = HashSet<String>()
+    var prevClock: Int? = null
+    for (mark in chipMarkOrder(marks)) {
+        val clock = clockDaySeconds(mark.seconds)
+        val previous = prevClock
+        if (previous != null && isBrokenPunchGap(previous, clock)) {
+            keys += punchClockKey(mark)
+            continue
+        }
+        prevClock = clock
+    }
+    return keys
+}
+
+fun punchClockKey(mark: OrientMark): String =
+    "${mark.seq}|${mark.cp}|${clockDaySeconds(mark.seconds)}|${if (mark.added) 1 else 0}"
+
 data class CourseCpProgress(
     val cp: Int,
     val taken: Boolean,
@@ -161,7 +233,7 @@ fun chipMarkOrder(marks: List<OrientMark>): List<OrientMark> =
     )
 
 fun orientPunchWindow(marks: List<OrientMark>, startCp: Int, finishCp: Int): List<OrientMark> {
-    val sorted = orientMarkOrder(marks)
+    val sorted = orientMarkOrder(normalizePunchClocks(marks))
     if (sorted.isEmpty()) return emptyList()
     val startIdx = sorted.indexOfFirst { it.cp == startCp }
     if (startIdx < 0) return sorted
@@ -519,6 +591,7 @@ enum class ServicePunchFlag {
     OutsideWindow,
     Extra,
     OutOfOrder,
+    BrokenClock,
 }
 
 data class ServicePunchRow(
@@ -545,7 +618,8 @@ fun servicePunchRows(
     randomOrder: List<Int> = emptyList(),
 ): List<ServicePunchRow> {
     if (marks.isEmpty()) return emptyList()
-    val byTime = orientMarkOrder(marks)
+    val broken = brokenPunchKeys(marks)
+    val byTime = orientMarkOrder(normalizePunchClocks(marks))
     var startIdx = byTime.indexOfFirst { it.cp == startCp }
     if (startIdx < 0) startIdx = 0
     val finishIdx = byTime.indices.reversed().firstOrNull { i ->
@@ -553,10 +627,10 @@ fun servicePunchRows(
     } ?: byTime.lastIndex
     val classified = classifyActualPunches(byTime, courseCps, startCp, finishCp, randomOrder)
     val used = scoredPunchIndices(byTime, courseCps, startCp, finishCp, randomOrder)
-    val flagByMark = IdentityHashMap<OrientMark, ServicePunchFlag>()
+    val flagByKey = HashMap<String, ServicePunchFlag>()
     classified.forEachIndexed { i, row ->
         val outside = i < startIdx || i > finishIdx
-        flagByMark[row.mark] = when {
+        flagByKey[punchClockKey(row.mark)] = when {
             outside -> ServicePunchFlag.OutsideWindow
             row.kind == PunchKind.OutOfOrder -> ServicePunchFlag.OutOfOrder
             row.kind == PunchKind.Extra -> ServicePunchFlag.Extra
@@ -565,11 +639,16 @@ fun servicePunchRows(
         }
     }
     return chipMarkOrder(marks).mapIndexed { i, mark ->
+        val key = punchClockKey(mark)
+        val flag = when {
+            key in broken -> ServicePunchFlag.BrokenClock
+            else -> flagByKey[key] ?: ServicePunchFlag.None
+        }
         ServicePunchRow(
             index = i + 1,
             cp = mark.cp,
             seconds = mark.seconds,
-            flag = flagByMark[mark] ?: ServicePunchFlag.None,
+            flag = flag,
             added = mark.added,
         )
     }
@@ -643,6 +722,7 @@ fun servicePunchFlagLabel(flag: ServicePunchFlag): String = when (flag) {
     ServicePunchFlag.OutsideWindow -> "вне окна"
     ServicePunchFlag.Extra -> "лишняя"
     ServicePunchFlag.OutOfOrder -> "не по порядку"
+    ServicePunchFlag.BrokenClock -> "битые часы"
 }
 
 fun addableCourseCps(progress: List<CourseCpProgress>): List<Pair<Int, Int>> {
@@ -912,7 +992,7 @@ private fun calculateOrientResultInner(
 ): OrientCalc {
     val startCp = settings.startCp
     val sorted = marksWithAddedStart(
-        orientMarkOrder(marks),
+        orientMarkOrder(normalizePunchClocks(marks)),
         startCp,
         addCpCounts,
         addCpTimes,
