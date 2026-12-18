@@ -28,6 +28,10 @@ fn default_api_base_url() -> String {
     "http://127.0.0.1:18790".to_string()
 }
 
+fn is_zero_i32(value: &i32) -> bool {
+    *value == 0
+}
+
 impl Default for SiteConnection {
     fn default() -> Self {
         Self {
@@ -174,6 +178,10 @@ pub struct PublishResultRow {
     pub penalty_points: i32,
     pub points_final: i32,
     pub elapsed_seconds: i32,
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub penalty_minutes: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_seconds: Option<i32>,
     pub status: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<String>,
@@ -756,7 +764,7 @@ fn build_payload(
     let legend_positions = legend_positions(conn)?;
     let map_points = collect_map_points(conn, &special, &legend_positions)?;
     let map_metric = map_metric(conn);
-    let orient = settings.sport_kind == "orient";
+    let orient = domain::is_course_order_kind(&settings.sport_kind);
 
     let (award_groups, results, participants) = if orient {
         collect_orient_publish(conn, &special, &legend_positions, map_metric.as_ref())?
@@ -1016,6 +1024,12 @@ fn append_publish_rows(
             penalty_points: row.penalty_points as i32,
             points_final: row.points_final as i32,
             elapsed_seconds: row.elapsed_seconds as i32,
+            penalty_minutes: row.cp_penalty_minutes as i32,
+            result_seconds: if row.cp_penalty_minutes > 0 {
+                Some((row.elapsed_seconds + 60 * row.cp_penalty_minutes) as i32)
+            } else {
+                None
+            },
             status: row.status,
             diagnostics: parse_diagnostics(&row.diagnostics_json),
         });

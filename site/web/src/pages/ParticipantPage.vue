@@ -54,6 +54,9 @@ type Participant = {
   distance_m?: number | null;
   points_final?: number | null;
   elapsed_seconds?: number | null;
+  penalty_minutes?: number | null;
+  result_seconds?: number | null;
+  cp_penalties?: Array<{ cp: number; minutes: number }>;
   added_cps?: unknown;
 };
 
@@ -79,6 +82,8 @@ type ResultRow = {
   place?: number | null;
   points_final: number;
   elapsed_seconds: number;
+  penalty_minutes?: number;
+  result_seconds?: number | null;
   status?: string | null;
   diagnostics?: string[] | null;
   marks?: unknown;
@@ -169,7 +174,7 @@ const awardGroupName = computed(() => {
   return names.length ? [...new Set(names)].join(", ") : "—";
 });
 
-const isOrient = computed(() => event.value?.sport_kind === "orient");
+const isOrient = computed(() => event.value?.sport_kind !== "rogaine");
 const teamId = computed(() => {
   const id = Number(person.value?.team_id);
   return Number.isFinite(id) && id > 0 ? id : 0;
@@ -390,7 +395,11 @@ const resolvedDistanceM = computed(() => {
 const metrics = computed(() => {
   const result = selectedResult.value;
   const points = result?.points_final ?? person.value?.points_final ?? null;
-  const elapsed = result?.elapsed_seconds ?? person.value?.elapsed_seconds ?? null;
+  const elapsed = result?.result_seconds
+    ?? person.value?.result_seconds
+    ?? result?.elapsed_seconds
+    ?? person.value?.elapsed_seconds
+    ?? null;
   const km = distanceKm(resolvedDistanceM.value);
   const hours = elapsed != null && elapsed > 0 ? elapsed / 3600 : null;
   const speed = km != null && hours != null && hours > 0 ? km / hours : null;

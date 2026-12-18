@@ -21,6 +21,7 @@ function containsText(title: string, piece: string): boolean {
 
 function sportWord(kind: string | null | undefined): string {
   if (kind === "orient") return "ориентирование";
+  if (kind === "marking") return "маркировка";
   if (kind === "rogaine") return "рогейн";
   return "";
 }

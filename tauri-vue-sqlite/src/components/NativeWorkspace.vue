@@ -179,7 +179,10 @@ const wizardDismissed = ref(false);
 const workspaceWasEmpty = ref(true);
 
 const nativeSettings = ref<NativeSettings | null>(null);
-const isOrient = computed(() => nativeSettings.value?.sport_kind === "orient");
+const isOrient = computed(() => {
+  const kind = nativeSettings.value?.sport_kind;
+  return kind === "orient" || kind === "marking";
+});
 const nativeResults = ref<NativeResultRow[]>([]);
 const nativeCounts = ref<Record<string, number>>({
   OK: 0,
@@ -595,7 +598,7 @@ async function refreshNativeData() {
     const settings = await invoke<NativeSettings>("get_settings");
     const sportChanged = nativeSettings.value?.sport_kind !== settings.sport_kind;
     nativeSettings.value = settings;
-    applySportWorkspaceUi(settings.sport_kind === "orient", sportChanged);
+    applySportWorkspaceUi(settings.sport_kind === "orient" || settings.sport_kind === "marking", sportChanged);
     formatOptions.value = await invoke<FormatOption[]>("get_start_protocol_format_rows");
     awardGroupOptions.value = await invoke<AwardGroupOption[]>("get_award_groups");
     courseOptions.value = await invoke<CourseOption[]>("get_courses");
@@ -605,7 +608,7 @@ async function refreshNativeData() {
     ) {
       nativeFilterAwardGroupId.value = "";
     }
-    const orient = settings.sport_kind === "orient";
+    const orient = settings.sport_kind === "orient" || settings.sport_kind === "marking";
     if (orient) {
       const names = courseOptions.value.map((c) => c.name);
       if (
@@ -629,7 +632,9 @@ async function refreshNativeData() {
       ? Number(nativeFilterAwardGroupId.value)
       : null;
     const courseName =
-      settings.sport_kind === "orient" ? nativeFilterCourseName.value || null : null;
+      settings.sport_kind === "orient" || settings.sport_kind === "marking"
+        ? nativeFilterCourseName.value || null
+        : null;
     const response = await invoke<NativeResultsResponse>("get_results", {
       limit: pageSize.value,
       offset: pageOffset.value,

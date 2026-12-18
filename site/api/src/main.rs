@@ -388,6 +388,7 @@ pub(crate) fn sport_kind_filter(raw: Option<&str>) -> Option<String> {
     match raw.map(str::trim) {
         Some("orient") => Some("orient".into()),
         Some("rogaine") => Some("rogaine".into()),
+        Some("marking") => Some("marking".into()),
         _ => None,
     }
 }
@@ -815,6 +816,7 @@ async fn load_participant(
             p.path,
             p.distance_m,
             p.added_cps,
+            p.cp_penalties,
             (
                 SELECT r.points_final
                 FROM results r
@@ -828,7 +830,21 @@ async fn load_participant(
                 WHERE r.participant_id = p.id
                 ORDER BY r.id
                 LIMIT 1
-            ) AS elapsed_seconds
+            ) AS elapsed_seconds,
+            (
+                SELECT r.penalty_minutes
+                FROM results r
+                WHERE r.participant_id = p.id
+                ORDER BY r.id
+                LIMIT 1
+            ) AS penalty_minutes,
+            (
+                SELECT r.result_seconds
+                FROM results r
+                WHERE r.participant_id = p.id
+                ORDER BY r.id
+                LIMIT 1
+            ) AS result_seconds
         FROM participants p
         JOIN events e ON e.id = p.event_id
         WHERE e.slug = $1
@@ -1116,10 +1132,10 @@ async fn load_upcoming_live_placeholder(
             title
         },
         competition_date,
-        sport_kind: if kind == "orient" {
-            "orient".into()
-        } else {
-            "rogaine".into()
+        sport_kind: match kind.as_str() {
+            "orient" => "orient".into(),
+            "marking" => "marking".into(),
+            _ => "rogaine".into(),
         },
         status: "pending".into(),
         published_at: Utc::now(),
@@ -1264,6 +1280,8 @@ async fn load_event_detail(
             r.penalty_points,
             r.points_final,
             r.elapsed_seconds,
+            r.penalty_minutes,
+            r.result_seconds,
             r.status,
             r.diagnostics,
             p.marks
@@ -1322,10 +1340,11 @@ async fn put_event_pack(
     let sport_kind = match sport.as_str() {
         "" | "rogaine" => "rogaine",
         "orient" | "orienteering" => "orient",
+        "marking" | "маркировка" | "markirovka" => "marking",
         other => {
             return Err((
                 StatusCode::BAD_REQUEST,
-                format!("Неизвестный sport пакета: {other}. Ожидается rogaine или orient."),
+                format!("Неизвестный sport пакета: {other}. Ожидается rogaine, orient или marking."),
             ));
         }
     };

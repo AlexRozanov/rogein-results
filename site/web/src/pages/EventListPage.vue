@@ -140,6 +140,14 @@ onMounted(load);
       </button>
       <button
         class="chip"
+        :class="{ 'is-on': kind === 'marking' }"
+        type="button"
+        @click="setQuery({ kind: 'marking', page: 1 })"
+      >
+        Маркировка
+      </button>
+      <button
+        class="chip"
         :class="{ 'is-on': kind === 'rogaine' }"
         type="button"
         @click="setQuery({ kind: 'rogaine', page: 1 })"

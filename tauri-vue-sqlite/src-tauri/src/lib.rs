@@ -1036,7 +1036,7 @@ fn switch_sport_kind(
 
     let mut next = current.clone();
     next.sport_kind = kind.clone();
-    if kind == "orient" {
+    if domain::is_course_order_kind(&kind) {
         next.start_mode = "station".to_string();
     }
 
@@ -2028,6 +2028,36 @@ fn find_result_id(
 }
 
 #[tauri::command]
+fn add_cp_penalty_correction(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    participant_id: String,
+    cp_number: i64,
+    minutes: i64,
+) -> Result<(), String> {
+    let _guard = state
+        .db_lock
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    let mut conn = domain::open_and_init_db(&state.db_path)?;
+    domain::add_cp_penalty_correction(&conn, &participant_id, cp_number, minutes)?;
+    recalculate_and_notify(&app, &mut conn)
+}
+
+#[tauri::command]
+fn set_cp_penalty_minutes(
+    state: State<'_, AppState>,
+    minutes: Vec<i64>,
+) -> Result<Settings, String> {
+    let _guard = state
+        .db_lock
+        .lock()
+        .map_err(|_| "database lock poisoned".to_string())?;
+    let conn = domain::open_and_init_db(&state.db_path)?;
+    domain::set_cp_penalty_minutes(&conn, minutes)
+}
+
+#[tauri::command]
 fn add_cp_correction(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -2514,6 +2544,8 @@ pub fn run() {
             get_participant_details,
             find_result_id,
             add_cp_correction,
+            add_cp_penalty_correction,
+            set_cp_penalty_minutes,
             assign_course_correction,
             set_start_mark_correction,
             add_anomaly_day_shift_correction,

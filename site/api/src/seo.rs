@@ -505,6 +505,7 @@ fn participants_phrase(count: i64) -> String {
 fn sport_word(kind: Option<&str>) -> Option<&'static str> {
     match kind {
         Some("orient") => Some("ориентирование"),
+        Some("marking") => Some("маркировка"),
         Some("rogaine") => Some("рогейн"),
         _ => None,
     }

@@ -137,13 +137,18 @@ type PathDistanceInfo = {
 };
 
 const pathDistance = ref<PathDistanceInfo | null>(null);
-const sportKind = ref<"rogaine" | "orient">("rogaine");
+const sportKind = ref<"rogaine" | "orient" | "marking">("rogaine");
+const penaltyChoices = ref<number[]>([]);
 const startCp = ref<number | null>(null);
 const finishCp = ref<number>(0);
 const courseControls = ref<number[]>([]);
 const courseRandomOrder = ref<number[]>([]);
 
-const isOrient = computed(() => sportKind.value === "orient");
+const isOrient = computed(() => sportKind.value === "orient" || sportKind.value === "marking");
+const isMarking = computed(() => sportKind.value === "marking");
+const penaltyCourseCps = computed(() =>
+  courseControls.value.filter((cp) => cp !== startCp.value && cp !== finishCp.value),
+);
 
 const resultIdClean = computed(() => {
   const id = Number(props.resultId);
@@ -429,6 +434,7 @@ function diagnosticLabel(code: string) {
 
 function correctionTypeText(correctionType: string) {
   if (correctionType === "add_cp") return "Добавление КП";
+  if (correctionType === "cp_penalty") return "Штрафные минуты";
   if (correctionType === "remove_cp") return "Удаление КП";
   if (correctionType === "exclude_leg_time") return "Исключение перегона";
   if (correctionType === "anomaly_day_shift_24h") return "Коррекция аномалии: -24ч";
@@ -474,6 +480,14 @@ function correctionPayloadText(c: NativeParticipantDetails["corrections"][number
 
   if (c.correction_type === "add_cp") {
     return Number.isFinite(cp) ? `Номер КП: ${cp}` : "Номер КП: -";
+  }
+
+  if (c.correction_type === "cp_penalty") {
+    const penaltyCp = Number(c.payload?.cp ?? c.payload?.cp_number);
+    const minutes = Number(c.payload?.minutes);
+    const cpText = Number.isFinite(penaltyCp) ? penaltyCp : "-";
+    const minText = Number.isFinite(minutes) ? minutes : "-";
+    return `КП ${cpText}: +${minText} мин`;
   }
 
   if (c.correction_type === "remove_cp") {
@@ -550,8 +564,15 @@ async function loadDetails() {
         sport_kind?: string;
         start_cp?: number | null;
         finish_cp?: number;
+        cp_penalty_minutes?: number[];
       }>("get_settings");
-      sportKind.value = settings.sport_kind === "orient" ? "orient" : "rogaine";
+      sportKind.value =
+        settings.sport_kind === "orient" || settings.sport_kind === "marking"
+          ? settings.sport_kind
+          : "rogaine";
+      penaltyChoices.value = Array.isArray(settings.cp_penalty_minutes)
+        ? settings.cp_penalty_minutes
+        : [];
       startCp.value = settings.start_cp ?? null;
       finishCp.value = Number(settings.finish_cp || 0);
     } catch {
@@ -559,7 +580,7 @@ async function loadDetails() {
     }
     courseControls.value = [];
     courseRandomOrder.value = [];
-    if (sportKind.value === "orient") {
+    if (sportKind.value === "orient" || sportKind.value === "marking") {
       try {
         const [courses, corrections] = await Promise.all([
           invoke<{ id: number; name: string; controls: number[]; randomOrder?: Array<number | boolean> }[]>(
@@ -676,6 +697,40 @@ async function addPersonalCp() {
       : null;
   } catch (error) {
     status.value = `Ошибка add-cp: ${String(error)}`;
+  } finally {
+    busy.value = false;
+  }
+}
+
+function currentCpPenalty(cp: number): number | null {
+  const row = details.value?.corrections.find((c) => {
+    if (c.correction_type !== "cp_penalty") return false;
+    const value = Number(c.payload?.cp ?? c.payload?.cp_number);
+    return value === cp;
+  });
+  const minutes = Number(row?.payload?.minutes);
+  return Number.isFinite(minutes) && minutes > 0 ? minutes : null;
+}
+
+async function setCpPenalty(cp: number, minutes: number) {
+  const pid = finishKeyClean.value;
+  if (!pid) {
+    status.value = "Нет связи с финишным дампом.";
+    return;
+  }
+  const next = currentCpPenalty(cp) === minutes ? 0 : minutes;
+  busy.value = true;
+  try {
+    await invoke("add_cp_penalty_correction", {
+      participantId: pid,
+      cpNumber: cp,
+      minutes: next,
+    });
+    status.value =
+      next > 0 ? `КП ${cp}: +${next} мин, результат пересчитан.` : `Штраф КП ${cp} снят.`;
+    await recalculateAndReload();
+  } catch (error) {
+    status.value = `Ошибка штрафа: ${String(error)}`;
   } finally {
     busy.value = false;
   }
@@ -1097,6 +1152,23 @@ async function openPathWindow() {
         >
           Добавить корректировку
         </button>
+      </div>
+      <div v-if="isMarking && penaltyChoices.length && penaltyCourseCps.length" class="native-settings">
+        <p class="subtitle">Штрафные минуты на КП</p>
+        <div v-for="cp in penaltyCourseCps" :key="`pen-${cp}`" class="native-row" style="flex-wrap: wrap">
+          <span>КП {{ cp }}</span>
+          <button
+            v-for="min in penaltyChoices"
+            :key="`pen-${cp}-${min}`"
+            type="button"
+            class="sport-kind-btn"
+            :class="{ active: currentCpPenalty(cp) === min }"
+            :disabled="busy || !finishKeyClean"
+            @click="setCpPenalty(cp, min)"
+          >
+            +{{ min }}
+          </button>
+        </div>
       </div>
       <p v-if="isOrient" class="subtitle">
         Добавление КП — если станция не сработала, но участник доказал, что отмечался.

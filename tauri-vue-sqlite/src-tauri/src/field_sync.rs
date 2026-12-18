@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::domain::{
-    self, add_cp_correction, apply_field_chip_read, apply_field_course_delete,
+    self, add_cp_correction, add_cp_penalty_correction, apply_field_chip_read, apply_field_course_delete,
     apply_field_course_upsert, apply_field_event_config, apply_field_exclusion_delete,
     apply_field_exclusion_upsert, apply_field_finish_reassign, apply_field_person_course,
     apply_field_person_delete, apply_field_person_upsert, apply_field_queue_drop,
@@ -567,7 +567,7 @@ fn apply_one(conn: &mut Connection, op: &FieldOpEnvelope) -> Result<FieldApplyCh
                 return Ok(FieldApplyChange::Skipped);
             };
             let settings = domain::get_settings(conn)?;
-            let is_start_mark = settings.sport_kind == "orient"
+            let is_start_mark = domain::is_course_order_kind(&settings.sport_kind)
                 && settings.start_cp == Some(cp)
                 && !time.trim().is_empty();
             if is_start_mark {
@@ -575,6 +575,23 @@ fn apply_one(conn: &mut Connection, op: &FieldOpEnvelope) -> Result<FieldApplyCh
             } else {
                 add_cp_correction(conn, &finish_id.to_string(), cp, &time)?;
             }
+            if let Some(local) = last_manual_correction_id(conn)? {
+                remember_field_correction(conn, &correction_id, local)?;
+            }
+            Ok(FieldApplyChange::Applied)
+        }
+        "correction_cp_penalty" => {
+            let correction_id = payload_str(&op.payload, "correction_id");
+            if lookup_field_correction(conn, &correction_id)?.is_some() {
+                return Ok(FieldApplyChange::Skipped);
+            }
+            let logical_id = payload_i64(&op.payload, "logical_id").unwrap_or(0);
+            let cp = payload_i64(&op.payload, "cp").unwrap_or(0);
+            let minutes = payload_i64(&op.payload, "minutes").unwrap_or(0);
+            let Some(finish_id) = finish_id_for_logical(conn, logical_id)? else {
+                return Ok(FieldApplyChange::Skipped);
+            };
+            add_cp_penalty_correction(conn, &finish_id.to_string(), cp, minutes)?;
             if let Some(local) = last_manual_correction_id(conn)? {
                 remember_field_correction(conn, &correction_id, local)?;
             }

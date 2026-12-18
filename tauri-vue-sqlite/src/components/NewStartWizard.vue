@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import FilePickerButton from "./FilePickerButton.vue";
 import NativeSettingsForm from "./NativeSettingsForm.vue";
 
-type SportKind = "rogaine" | "orient";
+type SportKind = "rogaine" | "orient" | "marking";
 type WizardMode = "live" | "archive";
 
 type NativeSettings = {
@@ -54,7 +54,7 @@ const stepDone = ref<Record<StepId, boolean>>({
 });
 
 const isBusy = computed(() => props.busy || localBusy.value);
-const isOrient = computed(() => sportKind.value === "orient");
+const isOrient = computed(() => sportKind.value === "orient" || sportKind.value === "marking");
 const steps = computed<WizardStep[]>(() => {
   const sport: WizardStep = {
     id: "sport",
@@ -109,7 +109,10 @@ onMounted(() => {
 async function loadSettings() {
   try {
     settings.value = await invoke<NativeSettings>("get_settings");
-    sportKind.value = settings.value.sport_kind === "orient" ? "orient" : "rogaine";
+    sportKind.value =
+      settings.value.sport_kind === "orient" || settings.value.sport_kind === "marking"
+        ? settings.value.sport_kind
+        : "rogaine";
   } catch (error) {
     emit("status", `Ошибка загрузки настроек: ${String(error)}`);
   }
@@ -354,6 +357,15 @@ async function importFinish() {
               @click="chooseSport('orient')"
             >
               Заданное направление
+            </button>
+            <button
+              type="button"
+              class="sport-kind-btn"
+              :class="{ active: wizardMode === 'live' && sportKind === 'marking' }"
+              :disabled="isBusy"
+              @click="chooseSport('marking')"
+            >
+              Маркировка
             </button>
             <button
               type="button"

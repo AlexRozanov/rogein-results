@@ -3,7 +3,7 @@ import { computed, ref, watch } from "vue";
 import IconActionButton from "./IconActionButton.vue";
 import DateInput from "./DateInput.vue";
 
-export type SportKind = "rogaine" | "orient";
+export type SportKind = "rogaine" | "orient" | "marking";
 
 type NativeSettings = {
   control_minutes: number;
@@ -15,6 +15,7 @@ type NativeSettings = {
   competition_date: string;
   competition_start_time: string;
   sport_kind: SportKind;
+  cp_penalty_minutes?: number[];
 };
 
 const props = defineProps<{
@@ -37,9 +38,12 @@ const form = ref<NativeSettings>({
   competition_date: "",
   competition_start_time: "",
   sport_kind: "rogaine",
+  cp_penalty_minutes: [],
 });
 
-const isOrient = computed(() => form.value.sport_kind === "orient");
+const isOrient = computed(() => form.value.sport_kind !== "rogaine");
+const isMarking = computed(() => form.value.sport_kind === "marking");
+const penaltyChoices = [1, 2, 3, 4, 5, 10];
 const isStationMode = computed(() => form.value.start_mode === "station");
 const isTimeMode = computed(() => form.value.start_mode === "time");
 
@@ -51,7 +55,11 @@ watch(
         ...next,
         start_mode: next.start_mode === "time" ? "time" : "station",
         start_cp: next.start_cp ?? null,
-        sport_kind: next.sport_kind === "orient" ? "orient" : "rogaine",
+        sport_kind:
+          next.sport_kind === "orient" || next.sport_kind === "marking" || next.sport_kind === "rogaine"
+            ? next.sport_kind
+            : "rogaine",
+        cp_penalty_minutes: Array.isArray(next.cp_penalty_minutes) ? [...next.cp_penalty_minutes] : [],
         competition_start_time: toTimeInputValue(next.competition_start_time),
       };
     }
@@ -76,13 +84,21 @@ function requestKind(kind: SportKind) {
   emit("requestSportKind", kind);
 }
 
+function togglePenalty(min: number) {
+  const current = form.value.cp_penalty_minutes ?? [];
+  form.value.cp_penalty_minutes = current.includes(min)
+    ? current.filter((n) => n !== min)
+    : [...current, min].sort((a, b) => a - b);
+}
+
 function submit() {
   emit("save", {
     ...form.value,
     start_cp: form.value.start_cp && form.value.start_cp > 0 ? Number(form.value.start_cp) : null,
     competition_date: String(form.value.competition_date || "").trim(),
     competition_start_time: String(form.value.competition_start_time || "").trim(),
-    sport_kind: isOrient.value ? "orient" : "rogaine",
+    sport_kind: form.value.sport_kind,
+    cp_penalty_minutes: isMarking.value ? [...(form.value.cp_penalty_minutes ?? [])] : [],
     start_mode: isOrient.value ? "station" : form.value.start_mode,
   });
 }
@@ -91,7 +107,13 @@ function submit() {
 <template>
   <p v-if="settings" class="subtitle">
     Вид:
-    {{ settings.sport_kind === "orient" ? "заданное направление" : "рогейн" }},
+    {{
+      settings.sport_kind === "marking"
+        ? "маркировка"
+        : settings.sport_kind === "orient"
+          ? "заданное направление"
+          : "рогейн"
+    }},
     старт КП {{ settings.start_cp ?? "—" }},
     финиш {{ settings.finish_cp }},
     контроль {{ settings.control_minutes }} мин,
@@ -117,6 +139,31 @@ function submit() {
     >
       Заданное направление
     </button>
+    <button
+      type="button"
+      class="sport-kind-btn"
+      :class="{ active: form.sport_kind === 'marking' }"
+      :disabled="busy"
+      @click="requestKind('marking')"
+    >
+      Маркировка
+    </button>
+  </div>
+  <div v-if="isMarking" class="native-settings">
+    <p class="subtitle">Штрафные минуты на КП. Судья ставит их в карточке участника. Старт и финиш без штрафа.</p>
+    <div class="sport-kind-row">
+      <button
+        v-for="min in penaltyChoices"
+        :key="min"
+        type="button"
+        class="sport-kind-btn"
+        :class="{ active: (form.cp_penalty_minutes ?? []).includes(min) }"
+        :disabled="busy"
+        @click="togglePenalty(min)"
+      >
+        {{ min }}
+      </button>
+    </div>
   </div>
 
   <div class="native-settings">

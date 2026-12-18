@@ -84,7 +84,7 @@ fn parse_sport(raw: Option<&str>) -> Result<String, (StatusCode, String)> {
             } else {
                 Err((
                     StatusCode::BAD_REQUEST,
-                    "Вид спорта: rogaine или orient".into(),
+                    "Вид спорта: rogaine, orient или marking".into(),
                 ))
             }
         }
@@ -92,7 +92,7 @@ fn parse_sport(raw: Option<&str>) -> Result<String, (StatusCode, String)> {
 }
 
 fn default_bulletin_for(sport_kind: &str) -> Bulletin {
-    if sport_kind == "orient" {
+    if sport_kind == "orient" || sport_kind == "marking" {
         crate::bulletin::default_orient()
     } else {
         Bulletin::default()

@@ -35,5 +35,7 @@ export const site = {
 };
 
 export function sportKindLabel(kind: string | null | undefined): string {
-  return kind === "orient" ? "ориентирование" : "рогейн";
+  if (kind === "orient") return "ориентирование";
+  if (kind === "marking") return "маркировка";
+  return "рогейн";
 }

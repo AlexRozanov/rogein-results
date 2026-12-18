@@ -38,6 +38,8 @@ type ResultRow = {
   penalty_points: number;
   points_final: number;
   elapsed_seconds: number;
+  penalty_minutes?: number;
+  result_seconds?: number | null;
   status: string;
   marks?: unknown;
 };
@@ -118,7 +120,7 @@ const awaitingResultsText = computed(() => {
     ? `Результаты «${title}» появятся на этой странице ${date}.`
     : `Результаты «${title}» появятся на этой странице.`;
 });
-const isOrient = computed(() => event.value?.sport_kind === "orient");
+const isOrient = computed(() => event.value?.sport_kind !== "rogaine");
 const groupNavLabel = computed(() => (isOrient.value ? "Дистанции" : "Наградные группы"));
 const groupNavAllLabel = computed(() => (isOrient.value ? "Все дистанции" : "Все группы"));
 const emptyGroupText = computed(() =>
@@ -318,8 +320,13 @@ function fmtOrientTime(total: number) {
   return `${mm}:${String(ss).padStart(2, "0")}`;
 }
 
+function resultSeconds(row: ResultRow) {
+  if (row.result_seconds != null && row.result_seconds > 0) return row.result_seconds;
+  return row.elapsed_seconds + 60 * (row.penalty_minutes || 0);
+}
+
 function resultCell(row: ResultRow) {
-  if (isOk(row.status)) return fmtOrientTime(row.elapsed_seconds);
+  if (isOk(row.status)) return fmtOrientTime(resultSeconds(row));
   return statusLabel(row.status);
 }
 

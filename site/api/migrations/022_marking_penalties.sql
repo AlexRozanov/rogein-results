@@ -1,0 +1,6 @@
+ALTER TABLE results
+    ADD COLUMN IF NOT EXISTS penalty_minutes INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE results
+    ADD COLUMN IF NOT EXISTS result_seconds INTEGER;
+ALTER TABLE participants
+    ADD COLUMN IF NOT EXISTS cp_penalties JSONB NOT NULL DEFAULT '[]'::jsonb;

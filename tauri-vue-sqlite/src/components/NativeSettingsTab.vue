@@ -12,7 +12,7 @@ import NativeOrientRemovedCps from "./NativeOrientRemovedCps.vue";
 import NativeOrientExclusionRules from "./NativeOrientExclusionRules.vue";
 import CollapsiblePanel from "./CollapsiblePanel.vue";
 
-type SportKind = "rogaine" | "orient";
+type SportKind = "rogaine" | "orient" | "marking";
 
 type NativeSettings = {
   control_minutes: number;
@@ -24,6 +24,7 @@ type NativeSettings = {
   competition_date: string;
   competition_start_time: string;
   sport_kind: SportKind;
+  cp_penalty_minutes?: number[];
 };
 
 type FormatOption = {
@@ -56,7 +57,10 @@ const switchArchiveName = ref("");
 const switchOverwrite = ref(false);
 
 const isBusy = computed(() => props.busy || localBusy.value);
-const isOrient = computed(() => globalSettings.value?.sport_kind === "orient");
+const isOrient = computed(() => {
+  const kind = globalSettings.value?.sport_kind;
+  return kind === "orient" || kind === "marking";
+});
 
 onMounted(() => {
   void refresh();
@@ -78,7 +82,7 @@ async function refresh() {
 async function saveGlobal(form: NativeSettings) {
   localBusy.value = true;
   try {
-    const updated = await invoke<NativeSettings>("set_settings", {
+    await invoke<NativeSettings>("set_settings", {
       controlMinutes: Number(form.control_minutes),
       penaltyPerMinute: Number(form.penalty_per_minute),
       dqMinutes: Number(form.dq_minutes),
@@ -88,6 +92,9 @@ async function saveGlobal(form: NativeSettings) {
       competitionDate: String(form.competition_date || "").trim(),
       competitionStartTime: String(form.competition_start_time || "").trim(),
       sportKind: form.sport_kind,
+    });
+    const updated = await invoke<NativeSettings>("set_cp_penalty_minutes", {
+      minutes: form.sport_kind === "marking" ? form.cp_penalty_minutes ?? [] : [],
     });
     globalSettings.value = updated;
     await invoke("recalculate_results");
@@ -162,9 +169,11 @@ async function applySportKind(
     } else {
       emit(
         "status",
-        kind === "orient"
-          ? "Вид соревнования: заданное направление."
-          : "Вид соревнования: рогейн.",
+        kind === "marking"
+          ? "Вид соревнования: маркировка."
+          : kind === "orient"
+            ? "Вид соревнования: заданное направление."
+            : "Вид соревнования: рогейн.",
       );
     }
     emit("workspaceReset");
@@ -331,7 +340,13 @@ async function onWorkspaceReset() {
       </div>
       <p>
         Переключение на
-        <strong>{{ pendingKind === "orient" ? "заданное направление" : "рогейн" }}</strong>
+        <strong>{{
+          pendingKind === "marking"
+            ? "маркировку"
+            : pendingKind === "orient"
+              ? "заданное направление"
+              : "рогейн"
+        }}</strong>
         очистит текущую рабочую базу: результаты, протоколы, легенды и карту.
         Рогейн и заданное направление лучше хранить разными стартами в архиве.
       </p>

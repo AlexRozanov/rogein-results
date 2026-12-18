@@ -544,6 +544,7 @@ onBeforeUnmount(() => {
         Вид
         <select v-model="sportKind">
           <option value="orient">ориентирование</option>
+          <option value="marking">маркировка</option>
           <option value="rogaine">рогейн</option>
         </select>
       </label>

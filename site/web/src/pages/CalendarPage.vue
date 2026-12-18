@@ -203,6 +203,14 @@ watch(() => [route.query.period, route.query.kind, route.query.from, route.query
       </button>
       <button
         class="chip"
+        :class="{ 'is-on': kind === 'marking' }"
+        type="button"
+        @click="setKind('marking')"
+      >
+        Маркировка
+      </button>
+      <button
+        class="chip"
         :class="{ 'is-on': kind === 'rogaine' }"
         type="button"
         @click="setKind('rogaine')"

@@ -377,6 +377,8 @@ fn build_payload(title: &str, date: NaiveDate, rows: &[ArchiveRow]) -> PublishPa
             penalty_points: 0,
             points_final: 0,
             elapsed_seconds: row.elapsed_seconds,
+            penalty_minutes: 0,
+            result_seconds: None,
             status: row.status.clone(),
             diagnostics: Vec::new(),
         });

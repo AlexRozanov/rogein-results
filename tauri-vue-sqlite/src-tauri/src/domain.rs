@@ -128,8 +128,10 @@ pub struct Settings {
     pub start_cp: Option<i64>,
     pub competition_date: String,
     pub competition_start_time: String,
-    /// "rogaine" | "orient"
+    /// "rogaine" | "orient" | "marking"
     pub sport_kind: String,
+    #[serde(default)]
+    pub cp_penalty_minutes: Vec<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -156,6 +158,8 @@ pub struct ResultRow {
     pub elapsed_seconds: i64,
     pub delay_seconds: i64,
     pub penalty_minutes: i64,
+    #[serde(default)]
+    pub cp_penalty_minutes: i64,
     pub diagnostics_json: String,
     pub computed_at: String,
     pub place: Option<i64>,
@@ -1390,7 +1394,7 @@ pub fn import_csv_content(
 
     // Orient: one bib per course is required. Rogaine: same bib on two chips is an
     // anomaly after scoring (`duplicate_bib_in_finish`), not an import reject.
-    if get_settings(conn)?.sport_kind == "orient" {
+    if is_course_order_kind(&get_settings(conn)?.sport_kind) {
         let mut first_row_by_entry: BTreeMap<(String, String), i64> = BTreeMap::new();
         for (_chip_raw_id, bib, _name, course, _st, _st_time, source_row, _) in &rows_to_insert {
             let key = (bib.clone(), course_key(course));
@@ -1554,7 +1558,7 @@ pub fn import_phone_snapshot(conn: &mut Connection, body: &str) -> Result<PhoneI
             "Укажите дату соревнования в настройках (ГГГГ-ММ-ДД): на чипе только время суток."
                 .to_string()
         })?;
-    let orient = settings.sport_kind == "orient";
+    let orient = is_course_order_kind(&settings.sport_kind);
 
     let mut prepared = Vec::new();
     let mut skipped_empty = 0_i64;
@@ -2011,7 +2015,7 @@ fn start_finish_protocol_join(results_alias: &str, protocol_alias: &str) -> Stri
         r#"
         (
           CASE
-            WHEN IFNULL((SELECT value FROM settings WHERE key = 'sport_kind'), '') = 'orient'
+            WHEN IFNULL((SELECT value FROM settings WHERE key = 'sport_kind'), '') <> 'rogaine'
             THEN (
               TRIM({protocol_alias}.participant_id) GLOB '[0-9]*'
               AND TRIM({protocol_alias}.participant_id) NOT GLOB '*[^0-9]*'
@@ -2227,7 +2231,7 @@ pub fn apply_field_chip_read(
             "Укажите дату соревнования в настройках (ГГГГ-ММ-ДД): на чипе только время суток."
                 .to_string()
         })?;
-    let orient = settings.sport_kind == "orient";
+    let orient = is_course_order_kind(&settings.sport_kind);
     let punches: Vec<PhoneSnapshotPunch> = input
         .punches
         .iter()
@@ -2739,6 +2743,20 @@ pub fn apply_field_event_config(
     patch("competition_start_time", "competition_start_time")?;
     patch("competition_date", "competition_date")?;
     patch("sport_kind", "sport_kind")?;
+    if let Some(v) = payload.get("cp_penalty_minutes") {
+        if !v.is_null() {
+            let minutes = match v {
+                serde_json::Value::String(s) => parse_cp_penalty_minutes(s),
+                _ => parse_cp_penalty_minutes(&v.to_string()),
+            };
+            set_setting_value(
+                conn,
+                "cp_penalty_minutes",
+                &format_cp_penalty_minutes(&minutes),
+            )?;
+            changed = true;
+        }
+    }
     if let Some(title) = payload.get("title").and_then(|v| v.as_str()) {
         let title = title.trim();
         if !title.is_empty() {
@@ -3514,7 +3532,7 @@ pub fn import_start_protocol_content(
     csv_content: &str,
     reset: bool,
 ) -> Result<StartProtocolImportSummary, String> {
-    let orient = get_settings(conn)?.sport_kind == "orient";
+    let orient = is_course_order_kind(&get_settings(conn)?.sport_kind);
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(b';')
         .has_headers(true)
@@ -3890,7 +3908,7 @@ fn recalculate_tx(tx: &Transaction<'_>) -> Result<(), String> {
     }
     drop(participants_stmt);
 
-    if global_settings.sport_kind == "orient" {
+    if is_course_order_kind(&global_settings.sport_kind) {
         return recalculate_orient_tx(tx, &global_settings, &participants);
     }
 
@@ -4620,6 +4638,7 @@ fn apply_format_settings_tx(
         competition_start_time: start_time_override
             .unwrap_or_else(|| global.competition_start_time.clone()),
         sport_kind: global.sport_kind.clone(),
+        cp_penalty_minutes: global.cp_penalty_minutes.clone(),
     })
 }
 
@@ -5702,6 +5721,7 @@ fn settings_from_map(map: BTreeMap<String, String>) -> Result<Settings, String> 
     let mut competition_date = String::new();
     let mut competition_start_time = String::new();
     let mut sport_kind = "rogaine".to_string();
+    let mut cp_penalty_minutes = Vec::new();
     for (k, v) in map {
         let parsed = v.parse::<i64>().unwrap_or(0);
         match k.as_str() {
@@ -5730,6 +5750,7 @@ fn settings_from_map(map: BTreeMap<String, String>) -> Result<Settings, String> 
                     sport_kind = kind;
                 }
             }
+            "cp_penalty_minutes" => cp_penalty_minutes = parse_cp_penalty_minutes(&v),
             _ => {}
         }
     }
@@ -5743,6 +5764,7 @@ fn settings_from_map(map: BTreeMap<String, String>) -> Result<Settings, String> 
         competition_date,
         competition_start_time,
         sport_kind,
+        cp_penalty_minutes,
     })
 }
 
@@ -5784,10 +5806,67 @@ pub fn normalize_sport_kind(raw: &str) -> Result<String, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "rogaine" => Ok("rogaine".to_string()),
         "orient" | "orienteering" => Ok("orient".to_string()),
+        "marking" | "маркировка" | "markirovka" => Ok("marking".to_string()),
         other => Err(format!(
-            "Неизвестный вид соревнования: {other}. Ожидается rogaine или orient."
+            "Неизвестный вид соревнования: {other}. Ожидается rogaine, orient или marking."
         )),
     }
+}
+
+pub fn is_rogaine_kind(kind: &str) -> bool {
+    kind.trim().eq_ignore_ascii_case("rogaine")
+}
+
+pub fn is_course_order_kind(kind: &str) -> bool {
+    !is_rogaine_kind(kind)
+}
+
+pub fn is_marking_kind(kind: &str) -> bool {
+    matches!(
+        kind.trim().to_ascii_lowercase().as_str(),
+        "marking" | "маркировка" | "markirovka"
+    )
+}
+
+const CP_PENALTY_CHOICES: [i64; 6] = [1, 2, 3, 4, 5, 10];
+
+pub fn parse_cp_penalty_minutes(raw: &str) -> Vec<i64> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let values: Vec<i64> = if text.starts_with('[') {
+        serde_json::from_str::<Vec<i64>>(text).unwrap_or_default()
+    } else {
+        text.split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+            .filter_map(|part| part.trim().parse::<i64>().ok())
+            .collect()
+    };
+    let mut out = Vec::new();
+    for n in values {
+        if CP_PENALTY_CHOICES.contains(&n) && !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out.sort_unstable();
+    out
+}
+
+fn format_cp_penalty_minutes(values: &[i64]) -> String {
+    let mut out = Vec::new();
+    for &n in values {
+        if CP_PENALTY_CHOICES.contains(&n) && !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    out.sort_unstable();
+    serde_json::to_string(&out).unwrap_or_else(|_| "[]".to_string())
+}
+
+fn sql_cp_penalty_minutes(finish_id_expr: &str) -> String {
+    format!(
+        "COALESCE((SELECT SUM(CAST(json_extract(mc.payload_json, '$.minutes') AS INTEGER)) FROM manual_corrections mc WHERE mc.finish_participant_id = {finish_id_expr} AND mc.correction_type = 'cp_penalty'), 0)"
+    )
 }
 
 pub fn working_start_has_data(conn: &Connection) -> Result<bool, String> {
@@ -5922,7 +6001,7 @@ pub fn set_settings(
             params!["sport_kind", kind],
         )
         .map_err(|e| format!("set setting sport_kind: {e}"))?;
-        if kind == "orient" {
+        if is_course_order_kind(&kind) {
             conn.execute(
                 r#"
                 INSERT INTO settings(key, value) VALUES(?, ?)
@@ -5972,6 +6051,11 @@ pub fn put_settings(conn: &Connection, settings: &Settings) -> Result<Settings, 
     ] {
         set_setting_value(conn, key, &value)?;
     }
+    get_settings(conn)
+}
+
+pub fn set_cp_penalty_minutes(conn: &Connection, minutes: Vec<i64>) -> Result<Settings, String> {
+    set_setting_value(conn, "cp_penalty_minutes", &format_cp_penalty_minutes(&minutes))?;
     get_settings(conn)
 }
 
@@ -6052,6 +6136,8 @@ pub fn query_results(
     let effective_p2 = sql_effective_course_name("p2");
     let protocol_join = start_finish_protocol_join("results", "sp");
     let bib_rank = sql_bib_order("r.participant_id", "asc");
+    let cp_pen_results = sql_cp_penalty_minutes("results.finish_participant_id");
+    let cp_pen_r = sql_cp_penalty_minutes("r.finish_participant_id");
     let mut query = format!(
         r#"
         SELECT
@@ -6064,7 +6150,7 @@ pub fn query_results(
                sp.format_id,
                COALESCE(
                    CASE
-                       WHEN (SELECT value FROM settings WHERE key = 'sport_kind') = 'orient'
+                       WHEN (SELECT value FROM settings WHERE key = 'sport_kind') <> 'rogaine'
                        THEN {effective_p}
                        ELSE NULL
                    END,
@@ -6101,7 +6187,9 @@ pub fn query_results(
                ) AS has_personal_corrections,
                COALESCE(a.anomaly_count, 0) AS anomaly_count,
                results.points_raw, results.penalty_points, results.points_final,
-               results.elapsed_seconds, results.delay_seconds, results.penalty_minutes, results.diagnostics_json, results.computed_at,
+               results.elapsed_seconds, results.delay_seconds, results.penalty_minutes,
+               {cp_pen_results} AS cp_penalty_minutes,
+               results.diagnostics_json, results.computed_at,
                ranked.place
         FROM results
         LEFT JOIN start_protocol sp
@@ -6113,7 +6201,7 @@ pub fn query_results(
                 r.id AS result_id,
                 RANK() OVER (
                         PARTITION BY {effective_p2}
-                    ORDER BY r.elapsed_seconds ASC, {bib_rank}
+                    ORDER BY (r.elapsed_seconds + 60 * {cp_pen_r}) ASC, {bib_rank}
                 ) AS place
             FROM results r
             LEFT JOIN participants p2 ON p2.id = r.finish_participant_id
@@ -6180,7 +6268,7 @@ pub fn query_results(
     let mut course_params: Vec<String> = Vec::new();
     append_course_name_filter(&mut query, &mut course_params, course_name.as_deref());
     let is_orient = get_setting_value(conn, "sport_kind")?
-        .map(|v| v == "orient")
+        .map(|v| is_course_order_kind(&v))
         .unwrap_or(false);
     let safe_sort_by = match sort_by.as_deref() {
         Some("participant_id") => "participant_id",
@@ -6336,9 +6424,10 @@ pub fn query_results(
                 elapsed_seconds: r.get(18)?,
                 delay_seconds: r.get(19)?,
                 penalty_minutes: r.get(20)?,
-                diagnostics_json: r.get(21)?,
-                computed_at: r.get(22)?,
-                place: r.get(23)?,
+                cp_penalty_minutes: r.get(21)?,
+                diagnostics_json: r.get(22)?,
+                computed_at: r.get(23)?,
+                place: r.get(24)?,
             })
         })
         .map_err(|e| format!("query results: {e}"))?;
@@ -6518,7 +6607,7 @@ pub fn query_error_list(conn: &Connection) -> Result<Vec<ErrorRow>, String> {
 
 pub fn scan_anomalies(conn: &Connection) -> Result<AnomalyScanSummary, String> {
     let settings = get_settings(conn)?;
-    let orient = settings.sport_kind == "orient";
+    let orient = is_course_order_kind(&settings.sport_kind);
     let date_ok = !settings.competition_date.trim().is_empty()
         && NaiveDate::parse_from_str(settings.competition_date.trim(), "%Y-%m-%d").is_ok();
     if !orient && settings.competition_date.trim().is_empty() {
@@ -6763,7 +6852,7 @@ fn detect_potential_event_anomalies(
     settings: &Settings,
 ) -> Result<Vec<PotentialAnomaly>, String> {
     let mut out = Vec::new();
-    if settings.sport_kind == "orient" {
+    if is_course_order_kind(&settings.sport_kind) {
         return Ok(out);
     }
 
@@ -7091,7 +7180,7 @@ pub fn query_start_protocol(
     let safe_limit = limit.clamp(1, 2000);
     let safe_offset = offset.max(0);
     let orient = get_settings(conn)
-        .map(|s| s.sport_kind == "orient")
+        .map(|s| is_course_order_kind(&s.sport_kind))
         .unwrap_or(false);
     let (missing_format_expr, incomplete_expr) = start_protocol_flag_exprs(orient);
     let mut query = format!(
@@ -10226,7 +10315,7 @@ fn resolve_start_protocol_format(
 
 fn load_start_protocol_row(conn: &Connection, entry_id: i64) -> Result<StartProtocolRow, String> {
     let orient = get_settings(conn)
-        .map(|s| s.sport_kind == "orient")
+        .map(|s| is_course_order_kind(&s.sport_kind))
         .unwrap_or(false);
     let (missing_format_expr, incomplete_expr) = start_protocol_flag_exprs(orient);
     let query = format!(
@@ -10429,7 +10518,7 @@ pub fn add_start_protocol_entry(
     if pid.is_empty() || name.is_empty() {
         return Err("Поля id и имя обязательны".to_string());
     }
-    let orient = get_settings(conn)?.sport_kind == "orient";
+    let orient = is_course_order_kind(&get_settings(conn)?.sport_kind);
     let course = course_name
         .as_ref()
         .map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -11027,7 +11116,7 @@ pub fn mark_did_not_finish(conn: &mut Connection, bib: &str) -> Result<String, S
 
 fn require_rogaine_punch_copy(conn: &Connection) -> Result<(), String> {
     let settings = get_settings(conn)?;
-    if settings.sport_kind == "orient" {
+    if is_course_order_kind(&settings.sport_kind) {
         Err("Копирование отметок напарника доступно только в рогейне".to_string())
     } else {
         Ok(())
@@ -11194,6 +11283,8 @@ pub struct StartPack {
     /// Исключения перегонов (глобальные, по дистанции). Всегда в пакете, даже пустой список.
     #[serde(default)]
     pub exclusions: Vec<EventPackExclusion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "cpPenaltyMinutes")]
+    pub cp_penalty_minutes: Vec<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -11265,6 +11356,7 @@ pub fn build_start_pack(conn: &Connection) -> Result<StartPack, String> {
             map_scale_denominator,
             &control_positions_mm,
             &exclusions,
+            &settings.cp_penalty_minutes,
         ),
         sport: settings.sport_kind,
         slug,
@@ -11273,6 +11365,7 @@ pub fn build_start_pack(conn: &Connection) -> Result<StartPack, String> {
         map_scale_denominator,
         control_positions_mm,
         exclusions,
+        cp_penalty_minutes: settings.cp_penalty_minutes,
     })
 }
 
@@ -11319,6 +11412,7 @@ fn start_pack_revision(
     map_scale_denominator: Option<i64>,
     control_positions_mm: &std::collections::BTreeMap<i64, [f64; 2]>,
     exclusions: &[EventPackExclusion],
+    cp_penalty_minutes: &[i64],
 ) -> i64 {
     let mut hasher = DefaultHasher::new();
     sport.hash(&mut hasher);
@@ -11349,6 +11443,7 @@ fn start_pack_revision(
         rule.to_cp.hash(&mut hasher);
         rule.max_leg_seconds.hash(&mut hasher);
     }
+    cp_penalty_minutes.hash(&mut hasher);
     hasher.finish() as i64
 }
 
@@ -11392,6 +11487,8 @@ pub struct EventPackSettings {
     pub start_mode: String,
     pub competition_date: String,
     pub competition_start_time: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cp_penalty_minutes: Vec<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -11496,7 +11593,7 @@ pub struct EventPackMapPoint {
 
 pub fn build_event_pack(conn: &Connection, title: &str) -> Result<EventPack, String> {
     let settings = get_settings(conn)?;
-    let orient = settings.sport_kind == "orient";
+    let orient = is_course_order_kind(&settings.sport_kind);
     let legends = query_cp_legends(conn)?
         .into_iter()
         .map(|row| EventPackLegend {
@@ -11628,6 +11725,7 @@ pub fn build_event_pack(conn: &Connection, title: &str) -> Result<EventPack, Str
             start_mode: settings.start_mode,
             competition_date: settings.competition_date,
             competition_start_time: settings.competition_start_time,
+            cp_penalty_minutes: settings.cp_penalty_minutes.clone(),
         },
         formats,
         award_groups,
@@ -11923,6 +12021,8 @@ pub fn query_participant_details(
     let effective_p2 = sql_effective_course_name("p2");
     let protocol_join = start_finish_protocol_join("results", "sp");
     let bib_rank = sql_bib_order("r.participant_id", "asc");
+    let cp_pen_results = sql_cp_penalty_minutes("results.finish_participant_id");
+    let cp_pen_r = sql_cp_penalty_minutes("r.finish_participant_id");
     let mut result = tx
         .query_row(
             &format!(
@@ -11937,7 +12037,7 @@ pub fn query_participant_details(
                    sp.format_id,
                    COALESCE(
                        CASE
-                           WHEN (SELECT value FROM settings WHERE key = 'sport_kind') = 'orient'
+                           WHEN (SELECT value FROM settings WHERE key = 'sport_kind') <> 'rogaine'
                            THEN {effective_p}
                            ELSE NULL
                        END,
@@ -11974,6 +12074,7 @@ pub fn query_participant_details(
                    ) AS has_personal_corrections,
                    results.points_raw, results.penalty_points, results.points_final,
                    results.elapsed_seconds, results.delay_seconds, results.penalty_minutes,
+                   {cp_pen_results} AS cp_penalty_minutes,
                    results.diagnostics_json, results.computed_at,
                    ranked.place
             FROM results
@@ -11986,7 +12087,7 @@ pub fn query_participant_details(
                     r.id AS result_id,
                     RANK() OVER (
                         PARTITION BY {effective_p2}
-                        ORDER BY r.elapsed_seconds ASC, {bib_rank}
+                        ORDER BY (r.elapsed_seconds + 60 * {cp_pen_r}) ASC, {bib_rank}
                     ) AS place
                 FROM results r
                 LEFT JOIN participants p2 ON p2.id = r.finish_participant_id
@@ -12020,9 +12121,10 @@ pub fn query_participant_details(
                     elapsed_seconds: r.get(17)?,
                     delay_seconds: r.get(18)?,
                     penalty_minutes: r.get(19)?,
-                    diagnostics_json: r.get(20)?,
-                    computed_at: r.get(21)?,
-                    place: r.get(22)?,
+                    cp_penalty_minutes: r.get(20)?,
+                    diagnostics_json: r.get(21)?,
+                    computed_at: r.get(22)?,
+                    place: r.get(23)?,
                 })
             },
         )
@@ -12437,7 +12539,7 @@ pub fn add_cp_correction(
     let finish_id = parse_finish_participant_id(participant_id)?;
     require_finish_participant(conn, finish_id)?;
     let settings = get_settings(conn)?;
-    if settings.sport_kind == "orient" {
+    if is_course_order_kind(&settings.sport_kind) {
         let course_name = participant_effective_course(conn, finish_id)?.1;
         let removed_cps = load_global_removed_course_cps(conn)?;
         let controls = filter_course_cps(
@@ -12513,13 +12615,68 @@ pub fn add_cp_correction(
     Ok(())
 }
 
+pub fn add_cp_penalty_correction(
+    conn: &Connection,
+    participant_id: &str,
+    cp_number: i64,
+    minutes: i64,
+) -> Result<(), String> {
+    let finish_id = parse_finish_participant_id(participant_id)?;
+    require_finish_participant(conn, finish_id)?;
+    let settings = get_settings(conn)?;
+    if !is_marking_kind(&settings.sport_kind) {
+        return Err("Штрафные минуты доступны только в маркировке".to_string());
+    }
+    if settings.start_cp == Some(cp_number) || cp_number == settings.finish_cp {
+        return Err("Штраф нельзя ставить на старт и финиш".to_string());
+    }
+    conn.execute(
+        r#"
+        DELETE FROM manual_corrections
+        WHERE finish_participant_id = ?
+          AND correction_type = 'cp_penalty'
+          AND (
+            json_extract(payload_json, '$.cp') = ?
+            OR json_extract(payload_json, '$.cp_number') = ?
+          )
+        "#,
+        params![finish_id, cp_number, cp_number],
+    )
+    .map_err(|e| format!("clear previous cp_penalty: {e}"))?;
+    if minutes <= 0 {
+        return Ok(());
+    }
+    if !CP_PENALTY_CHOICES.contains(&minutes) {
+        return Err("Допустимые штрафные минуты: 1, 2, 3, 4, 5, 10".to_string());
+    }
+    if !settings.cp_penalty_minutes.is_empty() && !settings.cp_penalty_minutes.contains(&minutes) {
+        return Err("Эти минуты не входят в список старта".to_string());
+    }
+    conn.execute(
+        r#"
+        INSERT INTO manual_corrections(finish_participant_id, correction_type, payload_json)
+        VALUES(?, 'cp_penalty', ?)
+        "#,
+        params![
+            finish_id,
+            json!({
+                "cp": cp_number,
+                "minutes": minutes
+            })
+            .to_string()
+        ],
+    )
+    .map_err(|e| format!("insert cp_penalty correction: {e}"))?;
+    Ok(())
+}
+
 pub fn assign_course_correction(
     conn: &Connection,
     participant_id: &str,
     course_name: &str,
 ) -> Result<(), String> {
     let settings = get_settings(conn)?;
-    if settings.sport_kind != "orient" {
+    if !is_course_order_kind(&settings.sport_kind) {
         return Err("Смена дистанции доступна только в ориентировании".to_string());
     }
     let finish_id = parse_finish_participant_id(participant_id)?;
@@ -13144,7 +13301,7 @@ pub fn set_start_mark_correction(
     let finish_id = parse_finish_participant_id(participant_id)?;
     require_finish_participant(conn, finish_id)?;
     let settings = get_settings(conn)?;
-    if settings.sport_kind != "orient" {
+    if !is_course_order_kind(&settings.sport_kind) {
         return Err("Правка стартовой отметки доступна только для заданного направления.".to_string());
     }
     let Some(start_cp) = settings.start_cp else {
@@ -13182,7 +13339,7 @@ pub fn apply_field_set_start_mark(
 ) -> Result<(), String> {
     require_finish_participant(conn, finish_id)?;
     let settings = get_settings(conn)?;
-    if settings.sport_kind != "orient" {
+    if !is_course_order_kind(&settings.sport_kind) {
         return Err("Правка стартовой отметки доступна только для заданного направления.".to_string());
     }
     let Some(start_cp) = settings.start_cp else {
@@ -13328,7 +13485,7 @@ pub fn remove_cp_correction(
         return Err("participant_scope must be one of: one, all".to_string());
     };
     let settings = get_settings(conn)?;
-    let remove_mode = if settings.sport_kind == "orient" {
+    let remove_mode = if is_course_order_kind(&settings.sport_kind) {
         if participant_scope != "all" {
             return Err(
                 "В заданном направлении КП снимается только для всех участников — в настройках."
@@ -13414,7 +13571,7 @@ pub fn add_exclusion_rule(
 ) -> Result<(), String> {
     let settings = get_settings(conn)?;
     let (from_cp, to_cp, direction, apply_mode, participant_scope, format_id, course_id) =
-        if settings.sport_kind == "orient" {
+        if is_course_order_kind(&settings.sport_kind) {
             let (from_cp, to_cp, direction, apply_mode, course_id) =
                 prepare_orient_exclusion_fields(conn, from_cp, to_cp, course_id, None)?;
             (
@@ -13476,7 +13633,7 @@ pub fn update_exclusion_rule(
 ) -> Result<(), String> {
     let settings = get_settings(conn)?;
     let (from_cp, to_cp, direction, apply_mode, participant_scope, format_id, course_id) =
-        if settings.sport_kind == "orient" {
+        if is_course_order_kind(&settings.sport_kind) {
             let (from_cp, to_cp, direction, apply_mode, course_id) =
                 prepare_orient_exclusion_fields(conn, from_cp, to_cp, course_id, Some(rule_id))?;
             (
@@ -14885,6 +15042,7 @@ mod tests {
             competition_date: "2026-08-02".to_string(),
             competition_start_time: "10:00:00".to_string(),
             sport_kind: "rogaine".to_string(),
+            cp_penalty_minutes: Vec::new(),
         };
         let result = calculate_result(
             &participant,
@@ -15032,6 +15190,7 @@ mod tests {
             competition_date: String::new(),
             competition_start_time: String::new(),
             sport_kind: "orient".to_string(),
+            cp_penalty_minutes: Vec::new(),
         }
     }
 

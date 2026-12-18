@@ -54,10 +54,10 @@ fn default_sport_kind() -> String {
 }
 
 fn normalize_sport_kind(raw: &str) -> String {
-    if raw.trim().eq_ignore_ascii_case("orient") {
-        "orient".to_string()
-    } else {
-        "rogaine".to_string()
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "orient" | "orienteering" => "orient".to_string(),
+        "marking" | "маркировка" | "markirovka" => "marking".to_string(),
+        _ => "rogaine".to_string(),
     }
 }
 
@@ -283,8 +283,8 @@ async fn insert_event_rows(
             r#"
             INSERT INTO participants (
                 event_id, source_id, bib, chip_physical, chip_logical, name,
-                gender, birth_date, age, team_id, format_name, marks, path, distance_m, added_cps
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+                gender, birth_date, age, team_id, format_name, marks, path, distance_m, added_cps, cp_penalties
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
             RETURNING id
             "#,
         )
@@ -303,6 +303,7 @@ async fn insert_event_rows(
         .bind(path)
         .bind(person.distance_m)
         .bind(added_cps)
+        .bind(serde_json::to_value(&person.cp_penalties)?)
         .fetch_one(&mut **tx)
         .await?;
         participant_ids.insert(person.source_id, id);
@@ -332,8 +333,9 @@ async fn insert_event_rows(
             r#"
             INSERT INTO results (
                 event_id, participant_id, award_group_id, place,
-                points_raw, penalty_points, points_final, elapsed_seconds, status, diagnostics
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                points_raw, penalty_points, points_final, elapsed_seconds,
+                penalty_minutes, result_seconds, status, diagnostics
+            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
             "#,
         )
         .bind(event_id)
@@ -344,6 +346,8 @@ async fn insert_event_rows(
         .bind(row.penalty_points.unwrap_or(0))
         .bind(row.points_final.unwrap_or(0))
         .bind(row.elapsed_seconds.unwrap_or(0))
+        .bind(row.penalty_minutes.unwrap_or(0))
+        .bind(row.result_seconds)
         .bind(row.status.as_deref().unwrap_or("OK"))
         .bind(diagnostics)
         .execute(&mut **tx)

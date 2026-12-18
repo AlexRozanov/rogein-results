@@ -82,6 +82,9 @@ pub struct ResultPublic {
     pub penalty_points: i32,
     pub points_final: i32,
     pub elapsed_seconds: i32,
+    #[serde(default)]
+    pub penalty_minutes: i32,
+    pub result_seconds: Option<i32>,
     pub status: String,
     pub diagnostics: JsonValue,
     pub marks: JsonValue,
@@ -105,8 +108,13 @@ pub struct ParticipantPublic {
     pub path: JsonValue,
     pub distance_m: Option<f64>,
     pub added_cps: JsonValue,
+    #[serde(default)]
+    pub cp_penalties: JsonValue,
     pub points_final: Option<i32>,
     pub elapsed_seconds: Option<i32>,
+    #[serde(default)]
+    pub penalty_minutes: Option<i32>,
+    pub result_seconds: Option<i32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -425,6 +433,14 @@ pub struct PublishParticipant {
     pub distance_m: Option<f64>,
     #[serde(default)]
     pub added_cps: std::collections::BTreeMap<i32, i32>,
+    #[serde(default)]
+    pub cp_penalties: Vec<PublishCpPenalty>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+pub struct PublishCpPenalty {
+    pub cp: i32,
+    pub minutes: i32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -436,6 +452,10 @@ pub struct PublishResult {
     pub penalty_points: Option<i32>,
     pub points_final: Option<i32>,
     pub elapsed_seconds: Option<i32>,
+    #[serde(default)]
+    pub penalty_minutes: Option<i32>,
+    #[serde(default)]
+    pub result_seconds: Option<i32>,
     pub status: Option<String>,
     #[serde(default)]
     pub diagnostics: Vec<String>,
@@ -463,6 +483,8 @@ mod tests {
             penalty_points: 0,
             points_final: points,
             elapsed_seconds: 0,
+            penalty_minutes: 0,
+            result_seconds: None,
             status: status.to_string(),
             diagnostics: json!([]),
             marks: json!([]),
