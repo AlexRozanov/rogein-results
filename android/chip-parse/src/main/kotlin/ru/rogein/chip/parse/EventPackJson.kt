@@ -31,6 +31,7 @@ data class EventPackSettingsFile(
     val startMode: String,
     val competitionDate: String,
     val competitionStartTime: String,
+    val cpPenaltyMinutes: List<Int> = emptyList(),
 )
 
 data class EventPackFormatFile(
@@ -215,6 +216,11 @@ fun parseEventPackJson(text: String): EventPackFile {
             startMode = settingsObj.optStr("startMode", "start_mode").ifBlank { "station" },
             competitionDate = settingsObj.optStr("competitionDate", "competition_date"),
             competitionStartTime = settingsObj.optStr("competitionStartTime", "competition_start_time"),
+            cpPenaltyMinutes = parseCpPenaltyMinutes(
+                settingsObj.opt("cpPenaltyMinutes")?.toString()
+                    ?: settingsObj.opt("cp_penalty_minutes")?.toString()
+                    ?: "",
+            ),
         ),
         formats = formats,
         awardGroups = awardGroups,

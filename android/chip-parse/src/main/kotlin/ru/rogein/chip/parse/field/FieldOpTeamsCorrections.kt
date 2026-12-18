@@ -28,6 +28,13 @@ data class CorrectionAddCpPayload(
     val time: String,
 )
 
+data class CorrectionCpPenaltyPayload(
+    val correctionId: String,
+    val logicalId: Int,
+    val cp: Int,
+    val minutes: Int,
+)
+
 data class CorrectionRemoveCpPayload(
     val correctionId: String,
     val logicalId: Int?,
@@ -82,6 +89,18 @@ fun personTeamLeavePayloadJson(logicalId: Int, teamId: Int): String =
 
 fun personTeamAssignPayloadJson(logicalId: Int, teamId: Int): String =
     JSONObject().put("logical_id", logicalId).put("team_id", teamId).toString()
+
+fun correctionCpPenaltyPayloadJson(
+    correctionId: String,
+    logicalId: Int,
+    cp: Int,
+    minutes: Int,
+): String = JSONObject()
+    .put("correction_id", correctionId)
+    .put("logical_id", logicalId)
+    .put("cp", cp)
+    .put("minutes", minutes)
+    .toString()
 
 fun correctionAddCpPayloadJson(
     correctionId: String,
@@ -166,6 +185,16 @@ fun parsePersonTeamLeavePayload(payloadJson: String): PersonTeamLeavePayload {
 fun parsePersonTeamAssignPayload(payloadJson: String): PersonTeamAssignPayload {
     val obj = JSONObject(payloadJson)
     return PersonTeamAssignPayload(obj.getInt("logical_id"), obj.getInt("team_id"))
+}
+
+fun parseCorrectionCpPenaltyPayload(payloadJson: String): CorrectionCpPenaltyPayload {
+    val obj = JSONObject(payloadJson)
+    return CorrectionCpPenaltyPayload(
+        correctionId = obj.optString("correction_id"),
+        logicalId = obj.getInt("logical_id"),
+        cp = obj.optInt("cp", obj.optInt("cp_number")),
+        minutes = obj.optInt("minutes"),
+    )
 }
 
 fun parseCorrectionAddCpPayload(payloadJson: String): CorrectionAddCpPayload {

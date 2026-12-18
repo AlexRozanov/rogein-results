@@ -131,11 +131,17 @@ fun canChangeFinishNumber(
     sameNumberCount: Int,
     issuedUid: String?,
 ): Boolean {
-    if (logicalId == null) return false
+    if (logicalId == null) return true
     if (sameNumberCount >= 2) return true
     val bound = normalizeChipUid(issuedUid)
     val chip = normalizeChipUid(uid)
     return bound.isNotEmpty() && chip.isNotEmpty() && bound != chip
+}
+
+/** Номер пустой или его нет в стартовом протоколе — на финише нужен вопрос. */
+fun finishNeedsIdentityPrompt(logicalId: Int?, protocolIds: Collection<Int>): Boolean {
+    if (logicalId == null || logicalId <= 0) return true
+    return logicalId !in protocolIds
 }
 
 /** One assign_course correction, as scoring needs it. */

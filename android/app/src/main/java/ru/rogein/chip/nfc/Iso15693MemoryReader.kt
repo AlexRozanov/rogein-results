@@ -39,11 +39,7 @@ class Iso15693MemoryReader {
         try {
             blocks.forEachIndexed { index, (block, logical) ->
                 val wire = SfrChipMemory.toWire(logical, order)
-                writeBlock(nfc, tag.id, block, wire)
-                val raw = readBlock(nfc, tag.id, block)
-                if (!raw.contentEquals(wire)) {
-                    error("Блок $block записался неверно")
-                }
+                writeBlockVerified(nfc, tag.id, block, wire)
                 onProgress(index + 1, blocks.size)
             }
         } finally {
@@ -92,7 +88,13 @@ class Iso15693MemoryReader {
     }
 
     private fun readFinishOnce(nfc: NfcV, uid: ByteArray, declared: Int): ChipMemoryRead {
-        val b3 = readBlock(nfc, uid, 3)
+        var b3 = readBlock(nfc, uid, 3)
+        if (SfrChipParser.missingLogicalId(b3)) {
+            try {
+                b3 = readBlock(nfc, uid, 3)
+            } catch (_: Exception) {
+            }
+        }
         val b4 = readBlock(nfc, uid, 4)
         val end = maxOf(SfrChipParser.maxPointerCandidate(b4, declared), 6)
             .coerceAtMost((declared - 1).coerceAtLeast(4))
@@ -142,6 +144,15 @@ class Iso15693MemoryReader {
             return body(nfc, uid, queryLimit(nfc, uid))
         } finally {
             closeQuietly(nfc)
+        }
+    }
+
+    private fun writeBlockVerified(nfc: NfcV, uid: ByteArray, block: Int, wire: ByteArray) {
+        writeBlock(nfc, uid, block, wire)
+        if (readBlock(nfc, uid, block).contentEquals(wire)) return
+        writeBlock(nfc, uid, block, wire)
+        if (!readBlock(nfc, uid, block).contentEquals(wire)) {
+            error("Блок $block записался неверно")
         }
     }
 

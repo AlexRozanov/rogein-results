@@ -94,6 +94,12 @@ final class SfrChipParserTests: XCTestCase {
         XCTAssertTrue(SfrChipParser.finishChipError(start).contains("старт"))
     }
 
+    func testMissingLogicalId() {
+        XCTAssertTrue(SfrChipParser.missingLogicalId(Data(count: 4)))
+        XCTAssertFalse(SfrChipParser.missingLogicalId(Data([12, 0, 0, 0])))
+        XCTAssertFalse(SfrChipParser.missingLogicalId(Data([0, 0, 0, 12])))
+    }
+
     func testCsvProtocol() throws {
         let rows = try CsvImport.protocolFile("31;Иванов;Спринт\n32;Петров;Спринт\n")
         XCTAssertEqual(rows.count, 2)

@@ -16,6 +16,7 @@ import ru.rogein.chip.parse.field.FieldOpType
 import ru.rogein.chip.parse.field.chipIssuePayloadJson
 import ru.rogein.chip.parse.field.chipReadPayloadJson
 import ru.rogein.chip.parse.field.correctionAddCpPayloadJson
+import ru.rogein.chip.parse.field.correctionCpPenaltyPayloadJson
 import ru.rogein.chip.parse.field.correctionAssignCoursePayloadJson
 import ru.rogein.chip.parse.field.correctionClearDnfPayloadJson
 import ru.rogein.chip.parse.field.correctionCopyPunchesPayloadJson
@@ -305,6 +306,18 @@ class FieldJournal(
         eventSlug = eventSlug,
     )
 
+    suspend fun recordCorrectionCpPenalty(
+        correctionId: String,
+        logicalId: Int,
+        cp: Int,
+        minutes: Int,
+        eventSlug: String,
+    ): FieldOpEnvelope = append(
+        type = FieldOpType.CORRECTION_CP_PENALTY,
+        payloadJson = correctionCpPenaltyPayloadJson(correctionId, logicalId, cp, minutes),
+        eventSlug = eventSlug,
+    )
+
     suspend fun recordCorrectionRemoveCp(
         correctionId: String,
         logicalId: Int?,
@@ -385,6 +398,7 @@ class FieldJournal(
         awardGroupsJson: String? = null,
         legendsJson: String? = null,
         mapPointsJson: String? = null,
+        cpPenaltyMinutes: List<Int>? = null,
     ): FieldOpEnvelope = append(
         type = FieldOpType.EVENT_CONFIG,
         payloadJson = eventConfigPayloadJson(
@@ -402,6 +416,7 @@ class FieldJournal(
             awardGroupsJson = awardGroupsJson,
             legendsJson = legendsJson,
             mapPointsJson = mapPointsJson,
+            cpPenaltyMinutes = cpPenaltyMinutes,
         ),
         eventSlug = eventSlug,
     )

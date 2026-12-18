@@ -9,6 +9,7 @@ public struct EventSettings: Equatable, Codable, Sendable {
     public var publishToken: String
     public var slug: String
     public var title: String
+    public var sportKind: String?
 
     public init(
         startCp: Int = cpStart,
@@ -18,7 +19,8 @@ public struct EventSettings: Equatable, Codable, Sendable {
         apiBaseUrl: String = "",
         publishToken: String = "",
         slug: String = "",
-        title: String = ""
+        title: String = "",
+        sportKind: String? = nil
     ) {
         self.startCp = startCp
         self.finishCp = finishCp
@@ -28,6 +30,7 @@ public struct EventSettings: Equatable, Codable, Sendable {
         self.publishToken = publishToken
         self.slug = slug
         self.title = title
+        self.sportKind = sportKind
     }
 
     public var liveReady: Bool {
@@ -121,8 +124,12 @@ public enum LivePublish {
             if next.courseName.isEmpty { next.courseName = course }
             return ScoredFinish(queue: next, calc: calc, place: nil)
         }
-        let places = assignPlaces(scored.map(\.calc))
-        for i in scored.indices { scored[i].place = places[i] }
+        let ranked = scored.indices.filter { scored[$0].queue.logicalId != nil }
+        let places = assignPlaces(ranked.map { scored[$0].calc })
+        for i in scored.indices { scored[i].place = nil }
+        for (offset, index) in ranked.enumerated() {
+            scored[index].place = places[offset]
+        }
         return scored
     }
 
@@ -226,7 +233,7 @@ public enum LivePublish {
         let root: [String: Any] = [
             "title": settings.title,
             "competition_date": settings.competitionDate,
-            "sport_kind": "orient",
+            "sport_kind": settings.sportKind ?? "orient",
             "start_cp": settings.startCp,
             "finish_cp": settings.finishCp,
             "award_groups": groups,

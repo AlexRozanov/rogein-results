@@ -134,6 +134,23 @@ class SfrChipMemoryTest {
     }
 
     @Test
+    fun issuePlanWritesIdRightAfterPointer() {
+        val plan = SfrChipMemory.issuePlan(
+            id = 12,
+            pointerEnd = 8,
+            hour = 9,
+            minute = 1,
+            second = 2,
+            blockCount = 64,
+        )
+        assertEquals(4, plan.first().first)
+        assertEquals(3, plan[1].first)
+        assertArrayEquals(byteArrayOf(12, 0, 0, 0), plan[1].second)
+        assertTrue(plan.indexOfFirst { it.first == 3 } < plan.indexOfFirst { it.first == 5 })
+        assertFalse(plan.drop(2).any { it.first == 3 })
+    }
+
+    @Test
     fun writeCoursePlanPutsPunchesAndPointerAfterClear() {
         val punches = listOf(
             Punch(CP_START, 10, 0, 0),
@@ -150,6 +167,8 @@ class SfrChipMemoryTest {
         )
         assertEquals(4, plan.first().first)
         assertArrayEquals(byteArrayOf(0x05, 0, 0, 0), plan.first().second)
+        assertEquals(3, plan[1].first)
+        assertArrayEquals(byteArrayOf(8, 0, 0, 0), plan[1].second)
         assertEquals(4, plan.last().first)
         assertArrayEquals(byteArrayOf(7, 0, 0, 0), plan.last().second)
         val blocks = mutableMapOf<Int, ByteArray>()

@@ -183,7 +183,16 @@ class ChipIdentityTest {
         assertTrue(canChangeFinishNumber(10, "04BB", 1, "04AA"))
         assertFalse(canChangeFinishNumber(10, "04AA", 1, "04AA"))
         assertFalse(canChangeFinishNumber(10, "04AA", 1, ""))
-        assertFalse(canChangeFinishNumber(null, "04AA", 1, "04AA"))
+        assertTrue(canChangeFinishNumber(null, "04AA", 1, "04AA"))
+    }
+
+    @Test
+    fun finishNeedsIdentityWhenNumberMissingOrUnknown() {
+        val protocol = setOf(1, 12)
+        assertTrue(finishNeedsIdentityPrompt(null, protocol))
+        assertTrue(finishNeedsIdentityPrompt(0, protocol))
+        assertTrue(finishNeedsIdentityPrompt(99, protocol))
+        assertFalse(finishNeedsIdentityPrompt(12, protocol))
     }
 
     @Test

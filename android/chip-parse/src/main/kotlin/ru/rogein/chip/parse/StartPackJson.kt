@@ -13,6 +13,8 @@ data class StartPackFile(
     val controlPositionsMm: Map<Int, Pair<Double, Double>> = emptyMap(),
     /** null = поле отсутствует в JSON (старый пакет) — исключения на телефоне не трогаем. */
     val exclusions: List<EventPackExclusionFile>? = null,
+    /** null = поле отсутствует — список штрафных минут на телефоне не трогаем. */
+    val cpPenaltyMinutes: List<Int>? = null,
 )
 
 data class StartPackCourseFile(
@@ -130,6 +132,15 @@ fun parseStartPackJson(text: String): StartPackFile {
         mapScaleDenominator = mapScale,
         controlPositionsMm = controlPositionsMm,
         exclusions = exclusions,
+        cpPenaltyMinutes = if (root.has("cpPenaltyMinutes") || root.has("cp_penalty_minutes")) {
+            parseCpPenaltyMinutes(
+                root.opt("cpPenaltyMinutes")?.toString()
+                    ?: root.opt("cp_penalty_minutes")?.toString()
+                    ?: "",
+            )
+        } else {
+            null
+        },
     )
 }
 

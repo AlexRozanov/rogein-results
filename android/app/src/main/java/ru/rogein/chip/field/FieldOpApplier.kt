@@ -7,6 +7,7 @@ import ru.rogein.chip.parse.field.FieldOpType
 import ru.rogein.chip.parse.field.parseChipIssuePayload
 import ru.rogein.chip.parse.field.parseChipReadPayload
 import ru.rogein.chip.parse.field.parseCorrectionAddCpPayload
+import ru.rogein.chip.parse.field.parseCorrectionCpPenaltyPayload
 import ru.rogein.chip.parse.field.parseCorrectionAssignCoursePayload
 import ru.rogein.chip.parse.field.parseCorrectionClearDnfPayload
 import ru.rogein.chip.parse.field.parseCorrectionCopyPunchesPayload
@@ -77,6 +78,10 @@ class FieldOpApplier(
             FieldOpType.CORRECTION_ADD_CP -> {
                 val p = parseCorrectionAddCpPayload(op.payloadJson)
                 event.applyCorrectionAddCp(p.correctionId, p.logicalId, p.cp, p.course, p.time)
+            }
+            FieldOpType.CORRECTION_CP_PENALTY -> {
+                val p = parseCorrectionCpPenaltyPayload(op.payloadJson)
+                event.applyCorrectionCpPenalty(p.correctionId, p.logicalId, p.cp, p.minutes)
             }
             FieldOpType.CORRECTION_REMOVE_CP -> {
                 val p = parseCorrectionRemoveCpPayload(op.payloadJson)

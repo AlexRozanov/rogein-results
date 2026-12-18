@@ -132,6 +132,14 @@ class FieldOpTest {
 
         val del = parseCorrectionDeletePayload(correctionDeletePayloadJson("cid-9"))
         assertEquals("cid-9", del.correctionId)
+
+        val penalty = parseCorrectionCpPenaltyPayload(
+            correctionCpPenaltyPayloadJson("cid-p", 7, 31, 3),
+        )
+        assertEquals("cid-p", penalty.correctionId)
+        assertEquals(7, penalty.logicalId)
+        assertEquals(31, penalty.cp)
+        assertEquals(3, penalty.minutes)
     }
 
     @Test

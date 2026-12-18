@@ -148,6 +148,7 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
     val finishReplacePrompt by viewModel.finishReplacePrompt.collectAsStateWithLifecycle()
     val finishMissingPrompt by viewModel.finishMissingPrompt.collectAsStateWithLifecycle()
     val finishIncompletePrompt by viewModel.finishIncompletePrompt.collectAsStateWithLifecycle()
+    val finishIdentityPrompt by viewModel.finishIdentityPrompt.collectAsStateWithLifecycle()
     val finishCsvPrompt by viewModel.finishCsvPrompt.collectAsStateWithLifecycle()
     val issueOverwritePrompt by viewModel.issueOverwritePrompt.collectAsStateWithLifecycle()
     val finishNumberConflictPrompt by viewModel.finishNumberConflictPrompt.collectAsStateWithLifecycle()
@@ -425,6 +426,7 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                     liveShareText = EventStore.liveShareText(settings),
                     onSendLive = viewModel::sendLiveNow,
                     onAddCp = viewModel::addMissingCp,
+                    onSetCpPenalty = viewModel::setCpPenalty,
                     onRemoveCp = viewModel::addRogaineRemoveCp,
                     onAssignCourse = viewModel::assignCourse,
                     onDeleteCorrection = viewModel::deleteCorrection,
@@ -435,6 +437,7 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                     onReassignFinish = viewModel::reassignFinishNumber,
                     onCopyTeamPunches = viewModel::copyTeamPunches,
                     sportKind = settings.sportKind,
+                    penaltyChoices = settings.cpPenaltyMinutes,
                     startClockSeconds = parseDaySeconds(settings.competitionStartTime)
                         .takeIf { isRogaine(settings.sportKind) && settings.startMode == "time" },
                     legendCps = EventStore.legendCps(settings),
@@ -582,6 +585,13 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Ориентирование") }
+                    Button(
+                        onClick = {
+                            confirmNewStart = false
+                            viewModel.resetForNewStart("marking")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Маркировка") }
                     Button(
                         onClick = {
                             confirmNewStart = false
@@ -739,6 +749,66 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
             },
             dismissButton = {
                 TextButton(onClick = viewModel::confirmIncompleteFinish) { Text("Записать как есть") }
+            },
+        )
+    }
+    finishIdentityPrompt?.let { prompt ->
+        var identityNumber by remember(prompt.dump.uid, prompt.suggestedId, prompt.chipNumber) {
+            mutableStateOf(prompt.suggestedId?.toString().orEmpty())
+        }
+        val typed = identityNumber.toIntOrNull()
+        val known = typed != null && people.any { it.id == typed }
+        val punchNote = "${prompt.dump.punches.size} отметок прочитано."
+        val reason = if (prompt.chipNumber == null) {
+            "На чипе нет логического номера."
+        } else {
+            "№ ${prompt.chipNumber} нет в стартовом протоколе."
+        }
+        val hint = if (prompt.suggestedId != null) {
+            val who = prompt.suggestedName.trim()
+            if (who.isEmpty()) "По выдаче это № ${prompt.suggestedId}."
+            else "По выдаче это № ${prompt.suggestedId} $who."
+        } else {
+            ""
+        }
+        AlertDialog(
+            onDismissRequest = viewModel::cancelFinishIdentity,
+            title = { Text("Номер чипа") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        buildString {
+                            append(reason)
+                            append(" ")
+                            append(punchNote)
+                            if (hint.isNotEmpty()) {
+                                append("\n")
+                                append(hint)
+                            }
+                            append("\nУкажите номер из стартового протокола или сохраните с пометкой «ошибка».")
+                        },
+                    )
+                    OutlinedTextField(
+                        value = identityNumber,
+                        onValueChange = { identityNumber = it.filter { ch -> ch.isDigit() }.take(5) },
+                        singleLine = true,
+                        label = { Text("Номер") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    TextButton(onClick = viewModel::confirmFinishIdentityError) {
+                        Text("Сохранить с ошибкой")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { viewModel.confirmFinishIdentity(identityNumber) },
+                    enabled = known,
+                ) { Text("Сохранить") }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::cancelFinishIdentity) { Text("Отмена") }
             },
         )
     }

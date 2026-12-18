@@ -126,6 +126,11 @@ public enum SfrChipParser {
         return "Этот чип нельзя принять на финише. На чипе нет логического номера участника. Сначала выдайте его на вкладке «Выдача»."
     }
 
+    public static func missingLogicalId(_ block: Data) -> Bool {
+        precondition(block.count == blockSize)
+        return readLogicalId(block) == nil && readLogicalId(reversed4(block)) == nil
+    }
+
     private static func matchStation(block4: Data, block5: Data?, block6: Data?) -> StationRole? {
         if block4 == stationActiveBlock { return StationRole(command: .active, cp: nil) }
         if block4 == stationPassiveBlock { return StationRole(command: .passive, cp: nil) }

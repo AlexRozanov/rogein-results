@@ -49,6 +49,12 @@ final class AppModel: ObservableObject {
     @Published var busy = false
     @Published var confirmStation = false
     @Published var pendingStation: (order: BlockOrder, pointerEnd: Int?, blockCount: Int)?
+    @Published var finishIdentityPresented = false
+    @Published var finishIdentityNumber = ""
+    @Published var finishIdentityMessage = ""
+    @Published var reassignFinishId: String?
+    @Published var reassignNumber = ""
+    private var pendingFinishDump: ChipDump?
 
     let nfc = NfcController()
     private let store = AppStore()
@@ -187,11 +193,83 @@ final class AppModel: ObservableObject {
     }
 
     private func handleFinish(_ dump: ChipDump, blocks: [Data]) async throws {
-        guard let logicalId = dump.logicalId else {
+        if SfrChipParser.stationRole(blocks) != nil {
             status = SfrChipParser.finishChipError(blocks)
             return
         }
-        let person = people.first { $0.id == logicalId }
+        let protocolIds = Set(people.map(\.id))
+        if dump.logicalId.map(protocolIds.contains) != true {
+            pendingFinishDump = dump
+            finishIdentityNumber = ""
+            if let number = dump.logicalId {
+                finishIdentityMessage =
+                    "№ \(number) нет в стартовом протоколе. \(dump.punches.count) отметок прочитано. Укажите номер из протокола или сохраните с пометкой «ошибка»."
+            } else {
+                finishIdentityMessage =
+                    "На чипе нет логического номера. \(dump.punches.count) отметок прочитано. Укажите номер из протокола или сохраните с пометкой «ошибка»."
+            }
+            finishIdentityPresented = true
+            status = dump.logicalId.map { "№ \($0) нет в стартовом протоколе." }
+                ?? "На чипе нет номера. \(dump.punches.count) отметок."
+            return
+        }
+        try await saveFinish(dump)
+    }
+
+    func confirmFinishIdentity() {
+        guard let dump = pendingFinishDump else { return }
+        guard let id = Int(finishIdentityNumber), people.contains(where: { $0.id == id }) else {
+            status = "Укажите номер из стартового протокола."
+            return
+        }
+        finishIdentityPresented = false
+        pendingFinishDump = nil
+        var next = dump
+        next.logicalId = id
+        Task { try? await saveFinish(next) }
+    }
+
+    func confirmFinishIdentityError() {
+        guard var dump = pendingFinishDump else { return }
+        finishIdentityPresented = false
+        pendingFinishDump = nil
+        dump.logicalId = nil
+        Task { try? await saveFinish(dump) }
+    }
+
+    func cancelFinishIdentity() {
+        finishIdentityPresented = false
+        pendingFinishDump = nil
+        status = "Финиш не записан."
+    }
+
+    func beginReassignFinish(_ id: String) {
+        reassignFinishId = id
+        reassignNumber = ""
+    }
+
+    func confirmReassignFinish() {
+        guard let queueId = reassignFinishId else { return }
+        guard let id = Int(reassignNumber), people.contains(where: { $0.id == id }) else {
+            status = "Укажите номер из стартового протокола."
+            return
+        }
+        reassignFinishId = nil
+        guard let index = finishes.firstIndex(where: { $0.id == queueId }) else { return }
+        let person = people.first { $0.id == id }
+        finishes[index].logicalId = id
+        finishes[index].personName = person?.name ?? finishes[index].personName
+        finishes[index].courseName = finishes[index].courseName.isEmpty
+            ? (person?.currentCourse ?? "")
+            : finishes[index].courseName
+        persist()
+        status = "В финише номер сменён на № \(id)."
+        Task { await sendLive() }
+    }
+
+    private func saveFinish(_ dump: ChipDump) async throws {
+        let logicalId = dump.logicalId
+        let person = logicalId.flatMap { id in people.first { $0.id == id } }
         let item = QueuedFinish(
             id: UUID().uuidString,
             uid: dump.uid,
@@ -201,12 +279,18 @@ final class AppModel: ObservableObject {
             punches: dump.punches,
             createdAt: Date()
         )
-        finishes.removeAll { $0.logicalId == logicalId && $0.courseName == item.courseName }
+        if let logicalId {
+            finishes.removeAll { $0.logicalId == logicalId && $0.courseName == item.courseName }
+        }
         finishes.append(item)
         persist()
-        let who = person.map { "\($0.name) · № \(logicalId)" } ?? "№ \(logicalId)"
+        let who = person.map { "\($0.name) · № \(logicalId!)" }
+            ?? logicalId.map { "№ \($0)" }
+            ?? "без номера"
         status = "\(who) · \(dump.punches.count) отметок"
-        await sendLive()
+        if logicalId != nil {
+            await sendLive()
+        }
     }
 
     private func handleIssue(_ dump: ChipDump, tag: NfcTagSession) async throws {
@@ -289,7 +373,7 @@ final class AppModel: ObservableObject {
             return
         }
         do {
-            let rows = scored
+            let rows = scored.filter { $0.queue.logicalId != nil }
             let data = try LivePublish.payloadJSON(settings: settings, courses: courses, scored: rows)
             guard let url = LivePublish.liveURL(settings: settings) else {
                 liveNote = "live: некорректный адрес"

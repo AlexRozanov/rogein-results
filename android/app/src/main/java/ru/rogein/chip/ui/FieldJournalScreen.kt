@@ -210,6 +210,7 @@ private fun fieldOpTitle(type: String): String = when (type) {
     FieldOpType.PERSON_TEAM_LEAVE -> "Команда: выйти"
     FieldOpType.PERSON_TEAM_ASSIGN -> "Команда: вступить"
     FieldOpType.CORRECTION_ADD_CP -> "Правка: +КП"
+    FieldOpType.CORRECTION_CP_PENALTY -> "Правка: штраф КП"
     FieldOpType.CORRECTION_REMOVE_CP -> "Правка: −КП"
     FieldOpType.CORRECTION_DNF -> "Правка: DNF"
     FieldOpType.CORRECTION_CLEAR_DNF -> "Правка: снять DNF"

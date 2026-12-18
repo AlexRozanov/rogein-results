@@ -246,6 +246,13 @@ class SfrChipParserTest {
         assertNull(SfrChipParser.stationCommand(empty))
         assertNull(SfrChipParser.parse("uid", empty, declaredBlockCount = 64).logicalId)
     }
+
+    @Test
+    fun missingLogicalIdIsEmptyInBothByteOrders() {
+        assertTrue(SfrChipParser.missingLogicalId(ByteArray(4)))
+        assertFalse(SfrChipParser.missingLogicalId(byteArrayOf(12, 0, 0, 0)))
+        assertFalse(SfrChipParser.missingLogicalId(byteArrayOf(0, 0, 0, 12)))
+    }
 }
 
 private fun stationChip(command: StationCommand, controlNumber: Int? = null): List<ByteArray> {

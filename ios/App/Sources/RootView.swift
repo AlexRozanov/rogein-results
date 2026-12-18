@@ -27,6 +27,26 @@ struct RootView: View {
         } message: {
             Text("На чип будет записана станция «\(model.stationLabel())». Номер и отметки участника сотрутся.")
         }
+        .alert("Номер чипа", isPresented: $model.finishIdentityPresented) {
+            TextField("Номер", text: $model.finishIdentityNumber)
+                .keyboardType(.numberPad)
+            Button("Сохранить", action: model.confirmFinishIdentity)
+            Button("Сохранить с ошибкой", action: model.confirmFinishIdentityError)
+            Button("Отмена", role: .cancel, action: model.cancelFinishIdentity)
+        } message: {
+            Text(model.finishIdentityMessage)
+        }
+        .alert("Сменить номер", isPresented: Binding(
+            get: { model.reassignFinishId != nil },
+            set: { if !$0 { model.reassignFinishId = nil } }
+        )) {
+            TextField("Номер", text: $model.reassignNumber)
+                .keyboardType(.numberPad)
+            Button("Сменить", action: model.confirmReassignFinish)
+            Button("Отмена", role: .cancel) { model.reassignFinishId = nil }
+        } message: {
+            Text("Новый номер должен быть в стартовом протоколе.")
+        }
     }
 }
 
@@ -201,8 +221,16 @@ struct ResultsScreen: View {
                     Text("\(row.queue.courseName) · \(row.calc.status) · \(row.calc.elapsedSeconds) с · КП \(row.calc.taken)")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    if row.queue.logicalId == nil {
+                        Text("Пометка: ошибка")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
                 }
                 .swipeActions {
+                    if row.queue.logicalId == nil {
+                        Button("Номер") { model.beginReassignFinish(row.queue.id) }
+                    }
                     Button("Удалить", role: .destructive) { model.deleteFinish(row.queue.id) }
                 }
             }

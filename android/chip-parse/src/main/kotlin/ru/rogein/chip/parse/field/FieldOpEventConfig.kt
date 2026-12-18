@@ -21,6 +21,7 @@ fun eventConfigPayloadJson(
     awardGroupsJson: String? = null,
     legendsJson: String? = null,
     mapPointsJson: String? = null,
+    cpPenaltyMinutes: List<Int>? = null,
 ): String {
     val obj = JSONObject()
     if (controlMinutes != null) obj.put("control_minutes", controlMinutes)
@@ -37,6 +38,9 @@ fun eventConfigPayloadJson(
     if (awardGroupsJson != null) obj.put("award_groups", awardGroupsJson)
     if (legendsJson != null) obj.put("cp_legends", legendsJson)
     if (mapPointsJson != null) obj.put("map_points", mapPointsJson)
+    if (cpPenaltyMinutes != null) {
+        obj.put("cp_penalty_minutes", org.json.JSONArray(cpPenaltyMinutes))
+    }
     return obj.toString()
 }
 

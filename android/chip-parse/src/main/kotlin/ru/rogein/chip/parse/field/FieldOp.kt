@@ -22,6 +22,7 @@ object FieldOpType {
     const val PERSON_TEAM_LEAVE = "person_team_leave"
     const val PERSON_TEAM_ASSIGN = "person_team_assign"
     const val CORRECTION_ADD_CP = "correction_add_cp"
+    const val CORRECTION_CP_PENALTY = "correction_cp_penalty"
     const val CORRECTION_REMOVE_CP = "correction_remove_cp"
     const val CORRECTION_DNF = "correction_dnf"
     const val CORRECTION_CLEAR_DNF = "correction_clear_dnf"

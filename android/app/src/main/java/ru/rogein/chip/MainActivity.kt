@@ -189,17 +189,23 @@ class MainActivity : ComponentActivity() {
             override fun issue(order: BlockOrder, id: Int, pointerEnd: Int?, blockCount: Int) {
                 val tag = sessionTag ?: error("Чип убран")
                 val now = LocalTime.now()
-                val clear = SfrChipMemory.clearPlan(pointerEnd, now.hour, now.minute, now.second, blockCount)
-                val plan = clear + (3 to SfrChipMemory.logicalIdBlock(id))
-                val clearTotal = clear.size
+                val plan = SfrChipMemory.issuePlan(
+                    id,
+                    pointerEnd,
+                    now.hour,
+                    now.minute,
+                    now.second,
+                    blockCount,
+                )
+                val wipeTotal = (plan.size - 2).coerceAtLeast(0)
                 runOnUiThread {
-                    viewModel.reportProgress("Выдача № $id: очистка отметок 0/$clearTotal")
+                    viewModel.reportProgress("Выдача № $id: указатель")
                 }
                 write(tag, order, plan) { done, _ ->
-                    val text = if (done <= clearTotal) {
-                        "Выдача № $id: очистка отметок $done/$clearTotal"
-                    } else {
-                        "Выдача № $id: запись номера"
+                    val text = when (done) {
+                        1 -> "Выдача № $id: указатель"
+                        2 -> "Выдача № $id: запись номера"
+                        else -> "Выдача № $id: очистка отметок ${done - 2}/$wipeTotal"
                     }
                     runOnUiThread { viewModel.reportProgress(text) }
                 }

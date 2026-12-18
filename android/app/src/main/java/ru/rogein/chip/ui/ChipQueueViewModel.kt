@@ -33,7 +33,9 @@ import ru.rogein.chip.parse.IssuedChipRef
 import ru.rogein.chip.parse.MAX_LOGICAL_ID
 import ru.rogein.chip.parse.nextAfterMaxLogicalId
 import ru.rogein.chip.parse.classifyIssueUid
+import ru.rogein.chip.parse.finishNeedsIdentityPrompt
 import ru.rogein.chip.parse.issuedCourseUpdate
+import ru.rogein.chip.parse.normalizeChipUid
 import ru.rogein.chip.parse.ROGAINE_REMOVE_POINTS
 import ru.rogein.chip.parse.isRogaine
 import ru.rogein.chip.parse.Punch
@@ -144,6 +146,14 @@ data class FinishIncompletePrompt(
     val personName: String,
     val courseName: String,
     val message: String,
+)
+
+data class FinishIdentityPrompt(
+    val dump: ChipDump,
+    val rawHex: String,
+    val chipNumber: Int?,
+    val suggestedId: Int?,
+    val suggestedName: String,
 )
 
 data class FinishMissingPrompt(
@@ -294,6 +304,8 @@ class ChipQueueViewModel(
     val finishMissingPrompt = _finishMissingPrompt.asStateFlow()
     private val _finishIncompletePrompt = MutableStateFlow<FinishIncompletePrompt?>(null)
     val finishIncompletePrompt = _finishIncompletePrompt.asStateFlow()
+    private val _finishIdentityPrompt = MutableStateFlow<FinishIdentityPrompt?>(null)
+    val finishIdentityPrompt = _finishIdentityPrompt.asStateFlow()
 
     private val _finishCsvPrompt = MutableStateFlow<FinishCsvPrompt?>(null)
     val finishCsvPrompt = _finishCsvPrompt.asStateFlow()
@@ -1002,6 +1014,22 @@ class ChipQueueViewModel(
             repository.deleteFinishCorrection(id)
             repository.requestLiveSend()
             _status.value = "Корректировка отменена, результат пересчитан"
+        }
+    }
+
+    fun setCpPenalty(logicalId: Int, cp: Int, minutes: Int?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                repository.event.setCpPenalty(logicalId, cp, minutes)
+                repository.requestLiveSend()
+                _status.value = if (minutes == null) {
+                    "№ $logicalId: штраф КП $cp снят"
+                } else {
+                    "№ $logicalId: КП $cp +$minutes мин"
+                }
+            } catch (e: Exception) {
+                _status.value = e.message ?: "Не удалось записать штраф"
+            }
         }
     }
 
@@ -1744,13 +1772,12 @@ class ChipQueueViewModel(
         dump: ChipDump,
         blocks: List<ByteArray>,
     ) {
-        val logicalId = dump.logicalId
-        if (logicalId == null) {
+        if (SfrChipParser.stationRole(blocks) != null) {
             _status.value = finishChipError(blocks)
             signalError()
             return
         }
-        val person = repository.startList.person(logicalId)
+        val person = dump.logicalId?.let { repository.startList.person(it) }
         val course = person?.currentCourse.orEmpty()
         val rawHex = rawBlocksToHex(blocks)
         val personName = person?.name.orEmpty()
@@ -1763,12 +1790,12 @@ class ChipQueueViewModel(
                 courseName = course,
                 message = integrity.message,
             )
-            _status.value = "№ $logicalId: чтение неполное."
+            _status.value = dump.logicalId?.let { "№ $it: чтение неполное." } ?: "Чтение неполное."
             lastAt = 0
             signalError()
             return
         }
-        commitFinishRead(dump, rawHex, personName, course)
+        continueFinishAfterDump(dump, rawHex)
     }
 
     fun rereadIncompleteFinish() {
@@ -1787,8 +1814,85 @@ class ChipQueueViewModel(
         val pending = _finishIncompletePrompt.value ?: return
         _finishIncompletePrompt.value = null
         viewModelScope.launch(Dispatchers.IO) {
-            commitFinishRead(pending.dump, pending.rawHex, pending.personName, pending.courseName)
+            continueFinishAfterDump(pending.dump, pending.rawHex)
         }
+    }
+
+    private suspend fun continueFinishAfterDump(dump: ChipDump, rawHex: String) {
+        val protocolIds = repository.startList.peopleNow().map { it.id }
+        if (finishNeedsIdentityPrompt(dump.logicalId, protocolIds)) {
+            val hint = suggestedPersonByUid(dump.uid)
+            _finishIdentityPrompt.value = FinishIdentityPrompt(
+                dump = dump,
+                rawHex = rawHex,
+                chipNumber = dump.logicalId,
+                suggestedId = hint?.id,
+                suggestedName = hint?.name.orEmpty(),
+            )
+            lastAt = 0
+            _status.value = if (dump.logicalId == null) {
+                "На чипе нет номера. ${dump.punches.size} отметок."
+            } else {
+                "№ ${dump.logicalId} нет в стартовом протоколе. ${dump.punches.size} отметок."
+            }
+            signalError()
+            return
+        }
+        val person = dump.logicalId?.let { repository.startList.person(it) }
+        commitFinishRead(
+            dump,
+            rawHex,
+            person?.name.orEmpty(),
+            person?.currentCourse.orEmpty(),
+        )
+    }
+
+    fun confirmFinishIdentity(typed: String) {
+        val pending = _finishIdentityPrompt.value ?: return
+        val id = typed.toIntOrNull()
+        if (id == null || id !in 1..MAX_LOGICAL_ID) {
+            _status.value = "Укажите номер из стартового протокола."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val person = repository.startList.person(id)
+            if (person == null) {
+                _status.value = "№ $id нет в стартовом протоколе."
+                return@launch
+            }
+            _finishIdentityPrompt.value = null
+            commitFinishRead(
+                pending.dump.copy(logicalId = id),
+                pending.rawHex,
+                person.name,
+                person.currentCourse,
+            )
+        }
+    }
+
+    fun confirmFinishIdentityError() {
+        val pending = _finishIdentityPrompt.value ?: return
+        _finishIdentityPrompt.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            commitFinishRead(
+                pending.dump.copy(logicalId = null),
+                pending.rawHex,
+                "",
+                "",
+            )
+        }
+    }
+
+    fun cancelFinishIdentity() {
+        _finishIdentityPrompt.value = null
+        lastAt = 0
+        _status.value = "Финиш не записан."
+    }
+
+    private fun suggestedPersonByUid(uid: String): StartPerson? {
+        val nuid = normalizeChipUid(uid)
+        if (nuid.isEmpty()) return null
+        return people.value.find { normalizeChipUid(it.issuedUid) == nuid }
     }
 
     private suspend fun commitFinishRead(
@@ -1797,12 +1901,6 @@ class ChipQueueViewModel(
         personName: String,
         course: String,
     ) {
-        val logicalId = dump.logicalId
-        if (logicalId == null) {
-            _status.value = "На чипе нет номера. Финиш не записан."
-            signalError()
-            return
-        }
         val finishCp = settings.value.finishCp.takeIf { it > 0 } ?: CP_FINISH
         if (!dump.hasPunch(finishCp)) {
             val now = LocalTime.now()
@@ -1814,7 +1912,8 @@ class ChipQueueViewModel(
                 finishCp = finishCp,
                 finish = Punch(finishCp, now.hour, now.minute, now.second),
             )
-            _status.value = "№ $logicalId: нет отметки финиша (КП $finishCp)."
+            val who = dump.logicalId?.let { "№ $it" } ?: "без номера"
+            _status.value = "$who: нет отметки финиша (КП $finishCp)."
             signalError()
             return
         }
@@ -2851,6 +2950,7 @@ class ChipQueueViewModel(
         _finishReplacePrompt.value = null
         _finishMissingPrompt.value = null
         _finishIncompletePrompt.value = null
+        _finishIdentityPrompt.value = null
         _issueOverwritePrompt.value = null
         _finishNumberConflictPrompt.value = null
         _issueFillPrompt.value = null
@@ -2939,6 +3039,7 @@ class ChipQueueViewModel(
     }
 
     private suspend fun maybeAskPrint(logicalId: Int?, course: String) {
+        if (logicalId == null) return
         if (!repository.printer.isReady()) return
         val scored = EventStore.score(
             repository.itemsNow(),

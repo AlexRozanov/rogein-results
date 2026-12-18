@@ -13,6 +13,7 @@ data class StartPack(
     val controlPositionsMm: Map<Int, Pair<Double, Double>> = emptyMap(),
     /** null = старый пакет без поля — исключения не меняем. */
     val exclusions: List<EventPackExclusionFile>? = null,
+    val cpPenaltyMinutes: List<Int>? = null,
 )
 
 data class StartCourse(
@@ -67,5 +68,6 @@ fun parseStartPack(json: String): StartPack {
         mapScaleDenominator = file.mapScaleDenominator,
         controlPositionsMm = file.controlPositionsMm,
         exclusions = file.exclusions,
+        cpPenaltyMinutes = file.cpPenaltyMinutes,
     )
 }

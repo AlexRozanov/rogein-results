@@ -217,7 +217,13 @@ object SfrChipParser {
         return StationRole(command, cp)
     }
 
-    private fun readLogicalId(block: ByteArray): Int? {
+    /** Пусто в обоих порядках байт: нули или мусор, который не складывается в номер. */
+    fun missingLogicalId(block: ByteArray): Boolean {
+        require(block.size == BLOCK_SIZE)
+        return readLogicalId(block) == null && readLogicalId(block.reversed4()) == null
+    }
+
+    internal fun readLogicalId(block: ByteArray): Int? {
         val low = block[0].toInt() and 0xFF
         val mid = block[1].toInt() and 0xFF
         val id = low + mid * 200

@@ -15,10 +15,17 @@ import ru.rogein.chip.parse.EventPackFormatFile
 import ru.rogein.chip.parse.EventPackLegendFile
 import ru.rogein.chip.parse.FormatCsvRow
 import ru.rogein.chip.parse.LegendCsvRow
+import ru.rogein.chip.parse.CP_PENALTY
+import ru.rogein.chip.parse.CP_PENALTY_CHOICES
 import ru.rogein.chip.parse.SPORT_ORIENT
 import ru.rogein.chip.parse.ChipCellLog
+import ru.rogein.chip.parse.formatCpPenaltyMinutes
+import ru.rogein.chip.parse.isMarking
 import ru.rogein.chip.parse.isRogaine
 import ru.rogein.chip.parse.normalizeSportKind
+import ru.rogein.chip.parse.parseCpPenaltyMinutes
+import ru.rogein.chip.parse.resultSeconds
+import ru.rogein.chip.parse.sameCoursePack
 import ru.rogein.chip.parse.parseEventPackJson
 import java.io.File
 import ru.rogein.chip.parse.OrientCalc
@@ -108,6 +115,7 @@ data class EventSettings(
     val formatSettingsJson: String = "",
     val legendsJson: String = "",
     val awardGroupsJson: String = "",
+    val cpPenaltyMinutes: List<Int> = emptyList(),
 )
 
 data class EventPackDownload(
@@ -198,6 +206,9 @@ class EventStore(
             SettingEntity("live_publish", if (next.livePublishEnabled) "1" else "0"),
         )
         eventDao.upsertSetting(SettingEntity("sport_kind", normalizeSportKind(next.sportKind)))
+        eventDao.upsertSetting(
+            SettingEntity("cp_penalty_minutes", formatCpPenaltyMinutes(next.cpPenaltyMinutes)),
+        )
         eventDao.upsertSetting(
             SettingEntity(
                 "issue_mode",
@@ -448,6 +459,32 @@ class EventStore(
         rememberAssignCourse(correctionId, logicalId, fromCourse, toCourse, queueId)
     }
 
+    suspend fun setCpPenalty(logicalId: Int, cp: Int, minutes: Int?) {
+        val existing = eventDao.listCorrections().filter {
+            it.logicalId == logicalId && it.type == CP_PENALTY && payloadInt(it.payloadJson, "cp") == cp
+        }
+        for (row in existing) {
+            val syncId = correctionIdFromLocalPayload(row.payloadJson).ifBlank { "local-${row.id}" }
+            eventDao.deleteCorrection(row.id)
+            rememberDeleteCorrection(syncId)
+        }
+        val chosen = minutes?.takeIf { it in CP_PENALTY_CHOICES } ?: return
+        val correctionId = newCorrectionId()
+        eventDao.insertCorrection(
+            CorrectionEntity(
+                type = CP_PENALTY,
+                logicalId = logicalId,
+                courseName = "",
+                payloadJson = JSONObject()
+                    .put("correction_id", correctionId)
+                    .put("cp", cp)
+                    .put("minutes", chosen)
+                    .toString(),
+            ),
+        )
+        rememberCpPenalty(correctionId, logicalId, cp, chosen)
+    }
+
     /** Drops one correction and returns it, so the caller can undo side effects (e.g. restore a finish course). */
     suspend fun takeCorrection(id: Long): CorrectionEntity? {
         val row = eventDao.listCorrections().find { it.id == id } ?: return null
@@ -459,6 +496,31 @@ class EventStore(
 
     suspend fun deleteCorrection(id: Long) {
         takeCorrection(id)
+    }
+
+    suspend fun applyCorrectionCpPenalty(
+        correctionId: String,
+        logicalId: Int,
+        cp: Int,
+        minutes: Int,
+    ) {
+        if (minutes !in CP_PENALTY_CHOICES) return
+        if (correctionId.isNotBlank() && findByCorrectionId(correctionId) != null) return
+        eventDao.listCorrections()
+            .filter { it.logicalId == logicalId && it.type == CP_PENALTY && payloadInt(it.payloadJson, "cp") == cp }
+            .forEach { eventDao.deleteCorrection(it.id) }
+        eventDao.insertCorrection(
+            CorrectionEntity(
+                type = CP_PENALTY,
+                logicalId = logicalId,
+                courseName = "",
+                payloadJson = JSONObject()
+                    .put("correction_id", correctionId)
+                    .put("cp", cp)
+                    .put("minutes", minutes)
+                    .toString(),
+            ),
+        )
     }
 
     suspend fun applyCorrectionAddCp(
@@ -572,6 +634,18 @@ class EventStore(
         eventDao.listCorrections().find { correctionIdFromLocalPayload(it.payloadJson) == correctionId }
 
     private suspend fun slug(): String = settingsNow().slug
+
+    private suspend fun rememberCpPenalty(
+        correctionId: String,
+        logicalId: Int,
+        cp: Int,
+        minutes: Int,
+    ) {
+        val journal = fieldJournal ?: return
+        runCatching {
+            journal.recordCorrectionCpPenalty(correctionId, logicalId, cp, minutes, slug())
+        }
+    }
 
     private suspend fun rememberAddCp(
         correctionId: String,
@@ -759,12 +833,12 @@ class EventStore(
         val pack = parseEventPackJson(body)
         val want = normalizeSportKind(settings.sportKind)
         val got = normalizeSportKind(pack.sport)
-        if (got != want) {
+        if (!sameCoursePack(got, want)) {
             error(
                 if (isRogaine(got)) {
                     "На сайте пакет рогейна. Начните старт «Рогейн» или смените slug."
                 } else {
-                    "На сайте пакет ориентирования. Начните старт «Ориентирование» или смените slug."
+                    "На сайте пакет ориентирования или маркировки. Начните старт «Ориентирование» или «Маркировка», или смените slug."
                 },
             )
         }
@@ -794,6 +868,7 @@ class EventStore(
                 mapScaleDenominator = pack.mapScaleDenominator ?: current.mapScaleDenominator,
                 mapWidth = pack.mapWidth ?: current.mapWidth,
                 mapHeight = pack.mapHeight ?: current.mapHeight,
+                cpPenaltyMinutes = pack.settings.cpPenaltyMinutes,
             ),
         )
         val awardsJson = awardGroupsJson(pack.awardGroups)
@@ -899,6 +974,14 @@ class EventStore(
         putIf("competition_date")
         putIf("title")
         putIf("sport_kind")
+        if (obj.has("cp_penalty_minutes") && !obj.isNull("cp_penalty_minutes")) {
+            eventDao.upsertSetting(
+                SettingEntity(
+                    "cp_penalty_minutes",
+                    formatCpPenaltyMinutes(parseCpPenaltyMinutes(obj.get("cp_penalty_minutes").toString())),
+                ),
+            )
+        }
         if (obj.has("format_settings") && !obj.isNull("format_settings")) {
             eventDao.upsertSetting(SettingEntity("format_settings", obj.optString("format_settings")))
         }
@@ -926,7 +1009,8 @@ class EventStore(
                 prev.competitionStartTime != next.competitionStartTime ||
                 prev.competitionDate != next.competitionDate ||
                 prev.title != next.title ||
-                normalizeSportKind(prev.sportKind) != normalizeSportKind(next.sportKind)
+                normalizeSportKind(prev.sportKind) != normalizeSportKind(next.sportKind) ||
+                prev.cpPenaltyMinutes != next.cpPenaltyMinutes
         if (!scoringChanged) return
         runCatching {
             journal.recordEventConfig(
@@ -941,6 +1025,7 @@ class EventStore(
                 competitionDate = next.competitionDate.trim(),
                 title = next.title.trim(),
                 sportKind = normalizeSportKind(next.sportKind),
+                cpPenaltyMinutes = next.cpPenaltyMinutes,
             )
         }
     }
@@ -1041,6 +1126,7 @@ class EventStore(
         val slug = settings.slug.trim()
         val title = settings.title.trim()
         val scored = score(items, people, courses, settings, corrections, exclusions)
+            .filter { it.logicalId != null }
         val removed = removedCps(corrections)
         val payload = buildPublishJson(
             settings,
@@ -1193,7 +1279,7 @@ class EventStore(
                         override?.cpTypeRules.orEmpty(),
                     )
                 } else {
-                    calculateOrientResult(
+                    val raw = calculateOrientResult(
                         punches,
                         orientSettings,
                         course,
@@ -1204,6 +1290,12 @@ class EventStore(
                         addTimes,
                         courseRandomOrder = courseRandomOrder,
                     )
+                    val penalty = if (isMarking(settings.sportKind) && item.logicalId != null) {
+                        cpPenaltyTotal(item.logicalId, settings.startCp, settings.finishCp, corrections)
+                    } else {
+                        0
+                    }
+                    raw.copy(penaltyMinutes = penalty)
                 }
                 ScoredResult(
                     queueId = item.id,
@@ -1225,8 +1317,8 @@ class EventStore(
             val byCourse = raw.groupBy { courseKey(it.course) }
             val placed = ArrayList<ScoredResult>(raw.size)
             for (group in byCourse.values) {
-                val ranked = group.filter { !it.numberConflict }
-                val skipped = group.filter { it.numberConflict }
+                val ranked = group.filter { !it.numberConflict && it.logicalId != null }
+                val skipped = group.filter { it.numberConflict || it.logicalId == null }
                 val places = if (rogaine) {
                     assignRogaineTeamPlaces(ranked.map { it.calc }, ranked.map { it.teamId })
                 } else {
@@ -1271,7 +1363,10 @@ class EventStore(
                 .mapNotNull { payloadInt(it.payloadJson, "cp_number") }
                 .toSet()
 
-        fun correctionCp(row: CorrectionEntity): Int? = payloadInt(row.payloadJson, "cp_number")
+        fun correctionCp(row: CorrectionEntity): Int? =
+            payloadInt(row.payloadJson, "cp_number") ?: payloadInt(row.payloadJson, "cp")
+
+        fun correctionMinutes(row: CorrectionEntity): Int? = payloadInt(row.payloadJson, "minutes")
 
         fun correctionRemoveMode(row: CorrectionEntity): String =
             payloadString(row.payloadJson, "remove_mode").ifBlank { ROGAINE_REMOVE_LEGS }
@@ -1385,6 +1480,43 @@ class EventStore(
             }
         }
 
+        fun cpPenaltyByCp(logicalId: Int?, corrections: List<CorrectionEntity>): Map<Int, Int> {
+            if (logicalId == null) return emptyMap()
+            val out = LinkedHashMap<Int, Int>()
+            for (row in corrections) {
+                if (row.logicalId != logicalId || row.type != CP_PENALTY) continue
+                val cp = payloadInt(row.payloadJson, "cp") ?: continue
+                val minutes = payloadInt(row.payloadJson, "minutes") ?: continue
+                if (minutes in CP_PENALTY_CHOICES) out[cp] = minutes
+            }
+            return out
+        }
+
+        fun cpPenaltyTotal(
+            logicalId: Int,
+            startCp: Int,
+            finishCp: Int,
+            corrections: List<CorrectionEntity>,
+        ): Int = cpPenaltyByCp(logicalId, corrections)
+            .filterKeys { it != startCp && it != finishCp && it != CP_START && it != CP_FINISH }
+            .values
+            .sum()
+
+        private fun liveCpPenaltiesJson(
+            logicalId: Int?,
+            startCp: Int,
+            finishCp: Int,
+            corrections: List<CorrectionEntity>,
+        ): JSONArray {
+            val arr = JSONArray()
+            for ((cp, minutes) in cpPenaltyByCp(logicalId, corrections)
+                .filterKeys { it != startCp && it != finishCp && it != CP_START && it != CP_FINISH }
+            ) {
+                arr.put(JSONObject().put("cp", cp).put("minutes", minutes))
+            }
+            return arr
+        }
+
         private fun payloadInt(json: String, key: String): Int? =
             try {
                 JSONObject(json).optInt(key).takeIf { it > 0 }
@@ -1428,6 +1560,7 @@ class EventStore(
                 formatSettingsJson = map["format_settings"].orEmpty(),
                 legendsJson = map["cp_legends"].orEmpty(),
                 awardGroupsJson = map["award_groups"].orEmpty(),
+                cpPenaltyMinutes = parseCpPenaltyMinutes(map["cp_penalty_minutes"]),
             )
         }
 
@@ -2254,7 +2387,20 @@ class EventStore(
                         .put("marks", marks)
                         .put("path", path)
                         .put("distance_m", distanceM ?: JSONObject.NULL)
-                        .put("added_cps", publishAddedCpsJson(row, settings, corrections)),
+                        .put("added_cps", publishAddedCpsJson(row, settings, corrections))
+                        .put(
+                            "cp_penalties",
+                            if (isMarking(settings.sportKind)) {
+                                liveCpPenaltiesJson(
+                                    row.logicalId,
+                                    settings.startCp,
+                                    settings.finishCp,
+                                    corrections,
+                                )
+                            } else {
+                                JSONArray()
+                            },
+                        ),
                 )
                 return sourceId
             }
@@ -2283,6 +2429,18 @@ class EventStore(
                             .put("penalty_points", row.calc.penaltyPoints)
                             .put("points_final", row.calc.pointsFinal)
                             .put("elapsed_seconds", row.calc.elapsedSeconds)
+                            .put(
+                                "penalty_minutes",
+                                if (isMarking(settings.sportKind)) row.calc.penaltyMinutes else 0,
+                            )
+                            .put(
+                                "result_seconds",
+                                if (isMarking(settings.sportKind)) {
+                                    row.calc.resultSeconds()
+                                } else {
+                                    row.calc.elapsedSeconds
+                                },
+                            )
                             .put("status", row.calc.status)
                             .put("diagnostics", JSONArray(row.calc.diagnostics)),
                     )

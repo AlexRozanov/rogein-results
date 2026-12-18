@@ -137,7 +137,11 @@ final class Iso15693Session: NfcTagSession {
         for (index, item) in plan.enumerated() {
             let wire = SfrChipMemory.toWire(item.data, order: order)
             try await writeBlock(UInt8(item.index), wire)
-            let check = try await readBlock(UInt8(item.index))
+            var check = try await readBlock(UInt8(item.index))
+            if check != wire {
+                try await writeBlock(UInt8(item.index), wire)
+                check = try await readBlock(UInt8(item.index))
+            }
             guard check == wire else { throw SfrError.message("Блок \(item.index) записался неверно") }
             session.alertMessage = "Запись \(index + 1)/\(plan.count)"
         }
@@ -146,7 +150,12 @@ final class Iso15693Session: NfcTagSession {
     }
 
     private func readFinish(declared: Int) async throws -> ChipMemoryRead {
-        let b3 = try await readBlock(3)
+        var b3 = try await readBlock(3)
+        if SfrChipParser.missingLogicalId(b3) {
+            if let again = try? await readBlock(3) {
+                b3 = again
+            }
+        }
         let b4 = try await readBlock(4)
         let end = min(max(SfrChipParser.maxPointerCandidate(block4: b4, blockCount: declared), 6), max(declared - 1, 4))
         let size = max(end + 1, minBlockCount)

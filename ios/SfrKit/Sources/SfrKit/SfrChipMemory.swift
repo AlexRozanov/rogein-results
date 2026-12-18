@@ -127,7 +127,7 @@ public enum SfrChipMemory {
             second: second,
             blockCount: blockCount
         )
-        plan.append(BlockWrite(index: 3, data: try logicalIdBlock(id)))
+        plan.insert(BlockWrite(index: 3, data: try logicalIdBlock(id)), at: 1)
         return plan
     }
 

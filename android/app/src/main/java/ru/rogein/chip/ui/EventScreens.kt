@@ -189,8 +189,12 @@ import ru.rogein.chip.parse.BirthDateParts
 import ru.rogein.chip.parse.formatBirthDateDot
 import ru.rogein.chip.parse.parseBirthDateParts
 import ru.rogein.chip.parse.RogaineCpTypeRule
+import ru.rogein.chip.parse.CP_PENALTY
+import ru.rogein.chip.parse.CP_PENALTY_CHOICES
 import ru.rogein.chip.parse.SPORT_ORIENT
+import ru.rogein.chip.parse.isMarking
 import ru.rogein.chip.parse.isRogaine
+import ru.rogein.chip.parse.resultSeconds
 import ru.rogein.chip.parse.personAwardCategories
 import ru.rogein.chip.parse.sortByChipKeepingTeams
 import ru.rogein.chip.parse.teamGroupPosAt
@@ -2852,6 +2856,7 @@ fun ResultsScreen(
     liveShareText: String?,
     onSendLive: () -> Unit,
     onAddCp: (Int, String, Int, String?) -> Unit,
+    onSetCpPenalty: (Int, Int, Int?) -> Unit = { _, _, _ -> },
     onRemoveCp: (Int?, Int, String) -> Unit = { _, _, _ -> },
     onAssignCourse: (String, String, String) -> Unit,
     onDeleteCorrection: (Long) -> Unit,
@@ -2862,6 +2867,7 @@ fun ResultsScreen(
     onReassignFinish: (String, Int) -> Unit = { _, _ -> },
     onCopyTeamPunches: (String, Int) -> Unit = { _, _ -> },
     sportKind: String = SPORT_ORIENT,
+    penaltyChoices: List<Int> = emptyList(),
     startClockSeconds: Int? = null,
     legendCps: List<Int> = emptyList(),
     people: List<StartPerson> = emptyList(),
@@ -2890,6 +2896,7 @@ fun ResultsScreen(
         }
     }
     val rogaine = isRogaine(sportKind)
+    val marking = isMarking(sportKind)
     val groups = remember(filtered, people, sportKind, awardGroups, competitionDate) {
         EventStore.displayResultGroups(
             results = filtered,
@@ -2926,6 +2933,7 @@ fun ResultsScreen(
             finishCp = finishCp,
             onClose = { expandedId = null },
             onAddCp = onAddCp,
+            onSetCpPenalty = onSetCpPenalty,
             onRemoveCp = onRemoveCp,
             onAssignCourse = onAssignCourse,
             onDeleteCorrection = onDeleteCorrection,
@@ -2946,6 +2954,8 @@ fun ResultsScreen(
             canPrint = canPrint,
             onPrint = onPrint,
             rogaine = rogaine,
+            marking = marking,
+            penaltyChoices = penaltyChoices,
             startClockSeconds = startClockSeconds,
             legendCps = legendCps,
             cpPositions = cpPositions,
@@ -3038,6 +3048,7 @@ fun ResultsScreen(
                             row = live,
                             onOpen = { expandedId = live.queueId },
                             rogaine = rogaine,
+                            marking = marking,
                             teamPos = if (rogaine) teamGroupPosAt(teamIds, index) else TeamGroupPos.None,
                         )
                     }
@@ -3169,6 +3180,7 @@ private fun ResultProtocolRow(
     row: ScoredResult,
     onOpen: () -> Unit,
     rogaine: Boolean = false,
+    marking: Boolean = false,
     teamPos: TeamGroupPos = TeamGroupPos.None,
 ) {
     val dq = row.calc.status == STATUS_DQ
@@ -3232,7 +3244,7 @@ private fun ResultProtocolRow(
                 )
             }
             Text(
-                formatElapsed(row.calc.elapsedSeconds),
+                formatElapsed(if (marking) row.calc.resultSeconds() else row.calc.elapsedSeconds),
                 fontFamily = FontFamily.Monospace,
                 color = rowColor,
                 style = MaterialTheme.typography.bodyMedium,
@@ -3247,7 +3259,15 @@ private fun ResultProtocolRow(
                     .padding(start = 6.dp),
                 textAlign = TextAlign.End,
             )
-            if (row.numberConflict) {
+            if (row.logicalId == null) {
+                Text(
+                    "ошибка",
+                    color = Warn,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            } else if (row.numberConflict) {
                 Text(
                     "2×",
                     color = Warn,
@@ -3279,6 +3299,7 @@ private fun ResultRowDetails(
     finishCp: Int,
     onClose: () -> Unit,
     onAddCp: (Int, String, Int, String?) -> Unit,
+    onSetCpPenalty: (Int, Int, Int?) -> Unit = { _, _, _ -> },
     onRemoveCp: (Int?, Int, String) -> Unit = { _, _, _ -> },
     onAssignCourse: (String, String, String) -> Unit,
     onDeleteCorrection: (Long) -> Unit,
@@ -3291,6 +3312,8 @@ private fun ResultRowDetails(
     canPrint: Boolean,
     onPrint: (ScoredResult) -> Unit,
     rogaine: Boolean = false,
+    marking: Boolean = false,
+    penaltyChoices: List<Int> = emptyList(),
     startClockSeconds: Int? = null,
     legendCps: List<Int> = emptyList(),
     cpPositions: Map<Int, Pair<Double, Double>> = emptyMap(),
@@ -3361,18 +3384,56 @@ private fun ResultRowDetails(
         Text(
             if (rogaine) {
                 "${statusLabel(row.calc.status)} · ${row.calc.pointsFinal} оч. (${row.calc.pointsRaw}−${row.calc.penaltyPoints}) · ${row.calc.taken} КП · ${formatElapsed(row.calc.elapsedSeconds)}"
+            } else if (marking && row.calc.penaltyMinutes > 0) {
+                "${statusLabel(row.calc.status)} · ${row.calc.taken} КП · ${formatElapsed(row.calc.elapsedSeconds)} + ${row.calc.penaltyMinutes} мин = ${formatElapsed(row.calc.resultSeconds())}"
             } else {
                 "${statusLabel(row.calc.status)} · ${row.calc.taken} КП · ${formatElapsed(row.calc.elapsedSeconds)}"
             },
             color = statusColor(row.calc.status),
             style = MaterialTheme.typography.bodySmall,
         )
+        val penaltyMap = remember(id, corrections) { EventStore.cpPenaltyByCp(id, corrections) }
+        if (marking && id != null && penaltyChoices.isNotEmpty()) {
+            val courseCps = required.filter { it != startCp && it != finishCp }
+            if (courseCps.isNotEmpty()) {
+                Text("Штрафные минуты на КП", color = Muted, style = MaterialTheme.typography.bodySmall)
+                courseCps.forEach { cp ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            "КП $cp",
+                            modifier = Modifier.width(56.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        penaltyChoices.forEach { min ->
+                            FilterChip(
+                                selected = penaltyMap[cp] == min,
+                                onClick = {
+                                    onSetCpPenalty(id, cp, if (penaltyMap[cp] == min) null else min)
+                                },
+                                label = { Text("+$min") },
+                            )
+                        }
+                    }
+                }
+            }
+        }
         if (row.calc.diagnostics.isNotEmpty()) {
             Text(row.calc.diagnostics.joinToString(", "), color = Muted, style = MaterialTheme.typography.bodySmall)
         }
         row.chipHint?.let { hint ->
             Text(
                 "Возможна ошибка считки: $hint. Полный лог — «Чип» → «Тесты».",
+                color = Warn,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        if (row.logicalId == null) {
+            Text(
+                "Пометка: ошибка. Укажите логический номер, чтобы поставить в зачёт и отправить в online.",
                 color = Warn,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -3498,6 +3559,7 @@ private fun ResultRowDetails(
             val personal = corrections.filter { item ->
                 item.logicalId == id && (
                     item.type == "add_cp" ||
+                        item.type == CP_PENALTY ||
                         (item.type == "assign_course" && assignCourseMatchesFinish(item, row.queueId)) ||
                         (rogaine && item.type == "remove_cp")
                     ) && item.type != COPY_PUNCHES
@@ -4786,6 +4848,7 @@ fun EventSettingsScreen(
     onIssueMode: (String) -> Unit,
 ) {
     val rogaine = isRogaine(settings.sportKind)
+    val marking = isMarking(settings.sportKind)
     var title by remember(settings.title) { mutableStateOf(settings.title) }
     var startCp by remember(settings.startCp) { mutableStateOf(settings.startCp.takeIf { it > 0 }?.toString().orEmpty()) }
     var finishCp by remember(settings.finishCp) { mutableStateOf(settings.finishCp.toString()) }
@@ -4802,6 +4865,9 @@ fun EventSettingsScreen(
     }
     var penalty by remember(settings.penaltyPerMinute) { mutableStateOf(settings.penaltyPerMinute.toString()) }
     var dq by remember(settings.dqMinutes) { mutableStateOf(settings.dqMinutes.toString()) }
+    var penaltyChoices by remember(settings.cpPenaltyMinutes) {
+        mutableStateOf(settings.cpPenaltyMinutes.toSet())
+    }
     val timeStart = startMode == "time"
     Column(
         modifier = Modifier
@@ -4811,13 +4877,34 @@ fun EventSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            if (rogaine) {
-                "Вид: рогейн. Сменить вид можно только через «Новый старт»."
-            } else {
-                "Вид: ориентирование. Параметры расчёта совпадают с десктопом."
+            when {
+                rogaine -> "Вид: рогейн. Сменить вид можно только через «Новый старт»."
+                marking -> "Вид: маркировка. Штрафные минуты на КП. Сменить вид можно только через «Новый старт»."
+                else -> "Вид: ориентирование. Параметры расчёта совпадают с десктопом."
             },
             color = Muted,
         )
+        if (marking) {
+            Text("Штрафные минуты", style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                CP_PENALTY_CHOICES.forEach { min ->
+                    FilterChip(
+                        selected = min in penaltyChoices,
+                        onClick = {
+                            penaltyChoices = if (min in penaltyChoices) penaltyChoices - min else penaltyChoices + min
+                        },
+                        label = { Text("$min") },
+                    )
+                }
+            }
+            Text(
+                "Судья в итогах ставит эти минуты на КП дистанции, кроме старта и финиша. Пустой список — без штрафов.",
+                color = Muted,
+            )
+        }
         Text("Выдача чипа", style = MaterialTheme.typography.labelLarge)
         IssueModeRow(
             selected = issueMode,
@@ -4941,6 +5028,7 @@ fun EventSettingsScreen(
                         competitionStartTime = normalizeStartTime(startTime),
                         competitionDate = date.trim(),
                         issueMode = if (issueMode == ISSUE_MODE_FROST) ISSUE_MODE_FROST else ISSUE_MODE_NORMAL,
+                        cpPenaltyMinutes = if (marking) penaltyChoices.sorted() else emptyList(),
                     ),
                 )
             },
@@ -5261,6 +5349,11 @@ private fun assignCourseMatchesFinish(row: CorrectionEntity, queueId: String): B
 internal fun correctionLabel(row: CorrectionEntity, rogaine: Boolean = false): String = when (row.type) {
     COPY_PUNCHES -> "отметки с № ${EventStore.copiedFromLogicalId(row.logicalId, listOf(row)) ?: "—"}"
     DID_NOT_FINISH -> "не финишировал"
+    CP_PENALTY -> {
+        val cp = EventStore.correctionCp(row) ?: "—"
+        val minutes = EventStore.correctionMinutes(row) ?: 0
+        "штраф КП $cp +$minutes мин"
+    }
     "add_cp" -> {
         val cp = EventStore.correctionCp(row) ?: "—"
         val time = EventStore.correctionTime(row)

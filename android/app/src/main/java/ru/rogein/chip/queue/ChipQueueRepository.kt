@@ -241,7 +241,7 @@ class ChipQueueRepository(
         val sameCount = items.count { it.logicalId != null && it.logicalId == current }
         val issuedUid = people.find { it.id == current }?.issuedUid
         if (!canChangeFinishNumber(current, item.uid, sameCount, issuedUid)) {
-            error("Сменить номер можно, если он есть у двух чипов или UID не совпал с выдачей")
+            error("Сменить номер можно, если его нет, он есть у двух чипов или UID не совпал с выдачей")
         }
         val clash = items.find { row ->
             row.id != queueId &&
@@ -687,6 +687,10 @@ class ChipQueueRepository(
                 },
                 applyExclusions = { rules ->
                     event.replaceExclusions(rules)
+                },
+                applyCpPenaltyMinutes = { minutes ->
+                    val cur = event.settingsNow()
+                    event.saveSettings(cur.copy(cpPenaltyMinutes = minutes))
                 },
             )
             val fieldSync = FieldSyncEngine(

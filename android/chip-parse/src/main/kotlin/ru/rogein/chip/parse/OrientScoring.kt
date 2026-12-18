@@ -978,16 +978,17 @@ private fun calculateOrientResultInner(
 fun assignPlaces(results: List<OrientCalc>): List<Int?> {
     val ok = results.withIndex()
         .filter { it.value.ok }
-        .sortedBy { it.value.elapsedSeconds }
+        .sortedBy { it.value.resultSeconds() }
     val places = MutableList<Int?>(results.size) { null }
     var place = 1
-    var prevElapsed: Int? = null
+    var prevResult: Int? = null
     var seen = 0
     for ((index, calc) in ok) {
         seen += 1
-        if (prevElapsed != calc.elapsedSeconds) {
+        val result = calc.resultSeconds()
+        if (prevResult != result) {
             place = seen
-            prevElapsed = calc.elapsedSeconds
+            prevResult = result
         }
         places[index] = place
     }

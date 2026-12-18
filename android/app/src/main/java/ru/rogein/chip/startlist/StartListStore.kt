@@ -34,6 +34,7 @@ import ru.rogein.chip.parse.SPORT_ORIENT
 import ru.rogein.chip.parse.SPORT_ROGAINE
 import ru.rogein.chip.parse.isRogaine
 import ru.rogein.chip.parse.normalizeSportKind
+import ru.rogein.chip.parse.sameCoursePack
 import ru.rogein.chip.parse.StartProtocolSnapshotPerson
 import ru.rogein.chip.parse.buildStartProtocolSnapshotJson
 import ru.rogein.chip.parse.packSlugConflict
@@ -55,6 +56,7 @@ class StartListStore(
     private val chipQueue: ChipQueueDao? = null,
     private val applyMapGeometry: suspend (Int?, Map<Int, Pair<Double, Double>>) -> Unit = { _, _ -> },
     private val applyExclusions: suspend (List<EventPackExclusionFile>) -> Unit = {},
+    private val applyCpPenaltyMinutes: suspend (List<Int>) -> Unit = {},
 ) {
     val people: Flow<List<StartPerson>> = dao.observePeople().map { rows -> rows.map { it.toPerson() } }
     val courses: Flow<List<StartCourse>> = dao.observeCourses().map { rows ->
@@ -98,6 +100,7 @@ class StartListStore(
         applyPeople(pack, replace)
         applyStartPackGeometry(pack)
         applyStartPackExclusions(pack)
+        applyStartPackPenalties(pack)
         adoptPackSlugIfNeeded(pack.slug)
         return "Протокол с компьютера: ${pack.people.size} участников."
     }
@@ -200,6 +203,11 @@ class StartListStore(
         applyExclusions(rules)
     }
 
+    private suspend fun applyStartPackPenalties(pack: StartPack) {
+        val minutes = pack.cpPenaltyMinutes ?: return
+        applyCpPenaltyMinutes(minutes)
+    }
+
     suspend fun loadCoursesFromUsb(replace: Boolean): String {
         val loaded = openUsbPack()
         val pack = loaded.pack ?: return loaded.error.orEmpty()
@@ -207,6 +215,7 @@ class StartListStore(
         applyCourses(pack, replace)
         applyStartPackGeometry(pack)
         applyStartPackExclusions(pack)
+        applyStartPackPenalties(pack)
         adoptPackSlugIfNeeded(pack.slug)
         val names = pack.courses.map { it.name }.filter { it.isNotBlank() }
         val exclNote = pack.exclusions?.let { " исключений перегонов: ${it.size}." } ?: ""
@@ -223,6 +232,7 @@ class StartListStore(
         applyPeople(pack, replace = true)
         applyStartPackGeometry(pack)
         applyStartPackExclusions(pack)
+        applyStartPackPenalties(pack)
         adoptPackSlugIfNeeded(pack.slug)
         val incomingIds = pack.people.map { it.id }.toSet()
         for (local in dao.listPeople()) {
@@ -247,11 +257,11 @@ class StartListStore(
     private fun usbSportMismatch(packSport: String, localSport: String): String? {
         val pack = normalizeSportKind(packSport.ifBlank { SPORT_ORIENT })
         val local = normalizeSportKind(localSport)
-        if (pack == local) return null
+        if (sameCoursePack(pack, local)) return null
         return if (isRogaine(pack)) {
             "На компьютере пакет рогейна. Начните старт «Рогейн»."
         } else {
-            "На компьютере пакет ориентирования. Начните старт «Ориентирование»."
+            "На компьютере пакет ориентирования или маркировки. Начните старт «Ориентирование» или «Маркировка»."
         }
     }
 

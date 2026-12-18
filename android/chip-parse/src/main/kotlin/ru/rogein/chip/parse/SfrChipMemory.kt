@@ -119,7 +119,21 @@ object SfrChipMemory {
         return plan
     }
 
-    /** Очистка, номер, отметки, затем указатель на последнюю отметку. */
+    /**
+     * Выдача: сразу после указателя — номер, потом затирание отметок.
+     * Если чип уберут в середине очистки, номер уже на месте.
+     */
+    fun issuePlan(
+        id: Int,
+        pointerEnd: Int?,
+        hour: Int,
+        minute: Int,
+        second: Int,
+        blockCount: Int = BLOCK_COUNT,
+    ): List<Pair<Int, ByteArray>> =
+        withLogicalIdAfterPointer(clearPlan(pointerEnd, hour, minute, second, blockCount), id)
+
+    /** Очистка, номер сразу после указателя, отметки, затем указатель на последнюю отметку. */
     fun writeCoursePlan(
         id: Int,
         punches: List<Punch>,
@@ -135,12 +149,24 @@ object SfrChipMemory {
         require(newEnd <= lastWritable) {
             "слишком много отметок для чипа: ${punches.size}"
         }
-        val plan = clearPlan(oldPointerEnd, hour, minute, second, blockCount).toMutableList()
-        plan += 3 to logicalIdBlock(id)
+        val plan = withLogicalIdAfterPointer(
+            clearPlan(oldPointerEnd, hour, minute, second, blockCount),
+            id,
+        ).toMutableList()
         punches.forEachIndexed { index, punch ->
             plan += (5 + index) to punchBlock(punch.cp, punch.hour, punch.minute, punch.second)
         }
         plan += 4 to byteArrayOf(newEnd.toByte(), 0, 0, 0)
+        return plan
+    }
+
+    internal fun withLogicalIdAfterPointer(
+        clear: List<Pair<Int, ByteArray>>,
+        id: Int,
+    ): List<Pair<Int, ByteArray>> {
+        require(clear.isNotEmpty() && clear.first().first == 4) { "очистка должна начинаться с указателя" }
+        val plan = clear.toMutableList()
+        plan.add(1, 3 to logicalIdBlock(id))
         return plan
     }
 

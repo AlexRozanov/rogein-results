@@ -8,8 +8,8 @@ import org.json.JSONObject
 import ru.rogein.chip.parse.CP_FINISH
 import ru.rogein.chip.parse.CP_START
 import ru.rogein.chip.parse.SPORT_ORIENT
-import ru.rogein.chip.parse.SPORT_ROGAINE
 import ru.rogein.chip.parse.normalizeSportKind
+import ru.rogein.chip.parse.sportKindLabel
 import ru.rogein.chip.parse.CourseCsvRow
 import ru.rogein.chip.parse.CsvExport
 import ru.rogein.chip.parse.FinishCsvPunch
@@ -46,7 +46,7 @@ class StartArchiveStore(
 
     suspend fun createNewStart(sport: String = SPORT_ORIENT): String {
         val kind = normalizeSportKind(sport)
-        val label = if (kind == SPORT_ROGAINE) "рогейн" else "ориентирование"
+        val label = sportKindLabel(kind).lowercase()
         ensureCurrent()
         if (workingIsEmpty()) {
             event.upsertSetting(SettingEntity("sport_kind", kind))
