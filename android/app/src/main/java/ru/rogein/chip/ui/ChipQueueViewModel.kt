@@ -748,9 +748,9 @@ class ChipQueueViewModel(
         }
     }
 
-    fun importCsvText(kind: CsvImportKind, text: String?) {
+    fun importCsvText(kind: CsvImportKind, text: String?, error: String? = null) {
         if (text.isNullOrBlank()) {
-            _status.value = "Не удалось прочитать файл"
+            _status.value = error?.takeIf { it.isNotBlank() && it != "empty" } ?: "Не удалось прочитать файл"
             return
         }
         viewModelScope.launch(Dispatchers.IO) {

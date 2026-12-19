@@ -1083,7 +1083,7 @@ fun ProtocolScreen(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("Протокол CSV") },
+                            text = { Text("Протокол CSV/Excel") },
                             onClick = {
                                 loadMenu = false
                                 askProtocolLoad(people.isNotEmpty(), people.size, pending = { pendingLoad = it }, load = onPickProtocol)
@@ -1126,7 +1126,7 @@ fun ProtocolScreen(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("Протокол CSV") },
+                            text = { Text("Протокол CSV/Excel") },
                             onClick = {
                                 loadMenu = false
                                 askProtocolLoad(people.isNotEmpty(), people.size, pending = { pendingLoad = it }, load = onPickProtocol)

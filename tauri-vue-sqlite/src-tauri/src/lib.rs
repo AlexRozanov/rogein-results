@@ -6,6 +6,7 @@ pub mod field_sync;
 pub mod iof_course;
 pub mod phone_sync;
 pub mod site_publish;
+pub mod start_protocol_xlsx;
 
 use std::fs;
 use std::path::PathBuf;
@@ -948,6 +949,15 @@ fn import_start_protocol_content(
         .map_err(|_| "database lock poisoned".to_string())?;
     let conn = domain::open_and_init_db(&state.db_path)?;
     domain::import_start_protocol_content(&conn, &csv_content, reset)
+}
+
+#[tauri::command]
+fn start_protocol_text_from_bytes(bytes: Vec<u8>) -> Result<String, String> {
+    if start_protocol_xlsx::looks_like_xlsx(&bytes) {
+        start_protocol_xlsx::to_protocol_csv(&bytes)
+    } else {
+        String::from_utf8(bytes).map_err(|_| "Не удалось прочитать файл".to_string())
+    }
 }
 
 #[tauri::command]
@@ -2457,6 +2467,7 @@ pub fn run() {
             poll_phone_usb,
             push_start_pack_to_phone,
             import_start_protocol_content,
+            start_protocol_text_from_bytes,
             get_data_presence_counts,
             get_archives_dir,
             list_start_archives,

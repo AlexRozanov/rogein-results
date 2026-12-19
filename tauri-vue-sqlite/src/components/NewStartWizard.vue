@@ -175,7 +175,11 @@ async function importStart() {
   }
   localBusy.value = true;
   try {
-    const csvContent = await startFile.value.text();
+    const bytes = new Uint8Array(await startFile.value.arrayBuffer());
+    const csvContent =
+      bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b
+        ? await invoke<string>("start_protocol_text_from_bytes", { bytes: Array.from(bytes) })
+        : new TextDecoder("utf-8").decode(bytes);
     const summary = await invoke<{ imported_rows: number; total_rows: number }>(
       "import_start_protocol_content",
       { csvContent, reset: true },
@@ -383,6 +387,7 @@ async function importFinish() {
           <FilePickerButton
             button-label="Выбрать стартовый протокол"
             empty-label="Файл не выбран"
+            accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             :disabled="isBusy"
             @file-selected="startFile = $event"
           />

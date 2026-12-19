@@ -269,7 +269,7 @@ async function onFileSelected(file: File | null) {
 
 async function importProtocol() {
   if (!protocolFile.value) {
-    emit("status", "Выберите CSV стартового протокола.");
+    emit("status", "Выберите CSV или Excel стартового протокола.");
     return;
   }
   await beginImportFlow();
@@ -319,13 +319,23 @@ function startProtocolImportStatus(summary: StartProtocolImportSummary, reset: b
   return parts.join(" ");
 }
 
+async function readStartProtocolText(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes.length >= 2 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
+    return await invoke<string>("start_protocol_text_from_bytes", {
+      bytes: Array.from(bytes),
+    });
+  }
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
 async function runImport(reset: boolean) {
   if (!protocolFile.value) {
-    emit("status", "Выберите CSV стартового протокола.");
+    emit("status", "Выберите CSV или Excel стартового протокола.");
     return;
   }
   try {
-    const content = await protocolFile.value.text();
+    const content = await readStartProtocolText(protocolFile.value);
     const summary = await invoke<StartProtocolImportSummary>("import_start_protocol_content", {
       csvContent: content,
       reset,
@@ -850,7 +860,10 @@ async function deleteFormat(formatId: number, name: string, usageCount: number) 
   <section class="native-tools nested-card">
     <h2>Стартовый протокол</h2>
     <div class="native-row">
-      <FilePickerButton @file-selected="onFileSelected" />
+      <FilePickerButton
+        accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        @file-selected="onFileSelected"
+      />
       <button :disabled="props.busy" @click="importProtocol">Импорт стартового протокола</button>
       <button :disabled="props.busy" @click="openAddModal">Добавить участника</button>
       <button :disabled="props.busy" @click="sendToPhone">Отправить на телефон</button>
@@ -858,7 +871,7 @@ async function deleteFormat(formatId: number, name: string, usageCount: number) 
       <button v-if="!props.isOrient" :disabled="props.busy" @click="openFormatsModal">Справочник форматов</button>
     </div>
     <p v-if="props.isOrient" class="subtitle">
-      CSV участников: номер;ФИО или номер;ФИО;дистанция. Колонку дистанции можно не заполнять — будет предупреждение. Повторная загрузка того же номера добавляет дистанцию, не создавая второго человека.
+      CSV или Excel участников: номер;ФИО или номер;ФИО;дистанция. В Excel берутся колонки «№», «Фамилия имя» и «Дистанция». Колонку дистанции можно не заполнять — будет предупреждение. Повторная загрузка того же номера добавляет дистанцию, не создавая второго человека.
       «Отправить на телефон» можно не нажимать: при USB-отладке протокол уходит сам. Кнопка — на крайний случай.
     </p>
     <p v-else class="subtitle">

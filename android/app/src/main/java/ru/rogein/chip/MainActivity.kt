@@ -79,9 +79,17 @@ class MainActivity : ComponentActivity() {
         if (uri == null) return@registerForActivityResult
         io.execute {
             val text = try {
-                contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("empty")
+                if (kind == CsvImportKind.Protocol && ru.rogein.chip.parse.StartProtocolXlsx.looksLike(bytes)) {
+                    ru.rogein.chip.parse.StartProtocolXlsx.toProtocolCsv(bytes)
+                } else {
+                    bytes.toString(Charsets.UTF_8)
+                }
             } catch (e: Exception) {
-                runOnUiThread { viewModel.importCsvText(kind, null) }
+                runOnUiThread {
+                    viewModel.importCsvText(kind, null, e.message)
+                }
                 return@execute
             }
             runOnUiThread { viewModel.importCsvText(kind, text) }
