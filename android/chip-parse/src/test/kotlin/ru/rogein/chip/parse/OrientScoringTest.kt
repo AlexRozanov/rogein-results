@@ -133,7 +133,8 @@ class OrientScoringTest {
             listOf(OrientExclusion(null, 32, 0)),
             3600,
         )
-        assertEquals(2100, elapsed)
+        // First 32→45 is 600s. Repeat 32 and 45 are already taken, so they do not subtract again.
+        assertEquals(3000, elapsed)
     }
 
     @Test

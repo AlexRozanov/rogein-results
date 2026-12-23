@@ -15954,15 +15954,15 @@ mod tests {
         let required = [32, 45];
         let elapsed = 3600;
         let rules = [orient_rule(32, None)];
-        // 10:10→10:20 (600s) and 10:25→10:40 (900s)
+        // First 32→45 is 10:10→10:20 (600s). Repeat 32 and 45 are already taken.
         assert_eq!(
             apply_orient_exclusion_rules(&window, &required, 241, 240, None, &rules, elapsed, &[]),
-            2100
+            3000
         );
         let capped = [orient_rule(32, Some(300))];
         assert_eq!(
             apply_orient_exclusion_rules(&window, &required, 241, 240, None, &capped, elapsed, &[]),
-            3000
+            3300
         );
     }
 
@@ -16102,7 +16102,7 @@ mod tests {
             vec![
                 (241, "2026-08-02 10:00:00".to_string()),
                 (31, "2026-08-02 10:30:00".to_string()),
-                (240, "2026-08-03 00:10:00".to_string()),
+                (240, "2026-08-02 00:10:00".to_string()),
             ]
         );
         let status: String = conn

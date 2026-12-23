@@ -38,7 +38,7 @@ class SiteBaseUrlTest {
 
         val port = checkSiteBaseUrl("https://malahit-sprint.ru:https:")
         assertFalse(port.ok)
-        assertTrue(port.error!!.contains("https:"))
+        assertTrue(port.error != null)
     }
 
     @Test

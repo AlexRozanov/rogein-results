@@ -68,7 +68,7 @@ fun checkSiteBaseUrl(raw: String): SiteBaseCheck {
         }
     }
     if (host.isEmpty()) return fail("Не указан домен или IP")
-    if (!isIpv4Host(host) && !isDomainHost(host)) {
+    if (!isIpv4Host(host) && !isIpv6Host(host) && !isDomainHost(host)) {
         return fail("Нужен домен (example.com) или IP-адрес")
     }
     return SiteBaseCheck(host = host)
