@@ -267,7 +267,9 @@ Payload:
 
 - `queue_id` — uuid этой постановки (не uid);
 - `uid`;
-- `logical_id` с чипа (может быть пусто);
+- `logical_id` — стартовый номер после поиска по чипу (может быть пусто);
+- `chip_number` — номер чипа; нет поля — номер чипа неизвестен;
+- `punching_system` — `sfr` или `sportiduino`; нет поля — SFR;
 - `punches[]` — `{ cp, seconds }`;
 - `read_at` — часы телефона;
 - `block_count`, порядок блоков, если нужен разбор;

@@ -32,7 +32,12 @@ class ChipQueueSnapshotWriter(private val context: Context) {
                     .put("courseName", item.courseName)
                     .put("clearedAt", item.clearedAt ?: JSONObject.NULL)
                     .put("punches", punches)
-                    .put("dnf", dnf),
+                    .put("dnf", dnf)
+                    .put("punchingSystem", item.punchingSystem.ifBlank { "sfr" })
+                    .put(
+                        "chipNumber",
+                        item.chipNumber.takeIf { it > 0 } ?: JSONObject.NULL,
+                    ),
             )
         }
         val root = JSONObject().put("items", array)

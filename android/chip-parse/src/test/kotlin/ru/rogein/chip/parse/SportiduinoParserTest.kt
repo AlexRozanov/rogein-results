@@ -29,6 +29,7 @@ class SportiduinoParserTest {
         )
         val chipDump = dump.toChipDump()
         assertEquals(18428, chipDump.logicalId)
+        assertEquals(18428, chipDump.chipNumber)
         assertEquals(PUNCH_SPORTIDUINO, chipDump.punchingSystem)
         assertEquals(245, chipDump.punches.last().cp)
         assertEquals("18:47:25", chipDump.punches.last().time)

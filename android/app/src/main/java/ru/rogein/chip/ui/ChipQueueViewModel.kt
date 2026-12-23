@@ -2063,7 +2063,10 @@ class ChipQueueViewModel(
         }
         val person = dump.logicalId?.let { repository.startList.personByChipNumber(it) }
         commitFinishRead(
-            dump.copy(logicalId = person?.id),
+            dump.copy(
+                logicalId = person?.id,
+                chipNumber = dump.chipNumber ?: dump.logicalId,
+            ),
             rawHex,
             person?.name.orEmpty(),
             person?.currentCourse.orEmpty(),
@@ -2085,7 +2088,10 @@ class ChipQueueViewModel(
             }
             _finishIdentityPrompt.value = null
             commitFinishRead(
-                pending.dump.copy(logicalId = person.id),
+                pending.dump.copy(
+                    logicalId = person.id,
+                    chipNumber = pending.dump.chipNumber ?: pending.dump.logicalId,
+                ),
                 pending.rawHex,
                 person.name,
                 person.currentCourse,

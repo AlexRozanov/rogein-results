@@ -186,20 +186,26 @@ class FieldOpApplier(
         val payload = parseChipReadPayload(op.payloadJson)
         if (payload.queueId.isBlank()) return
         val punches = payload.punches.map { punchFromDaySeconds(it.cp, it.seconds) }
+        val system = ru.rogein.chip.parse.normalizePunchingSystem(payload.punchingSystem)
+        val chipNumber = payload.chipNumber
+        val logicalId = payload.logicalId
+            ?: chipNumber?.let { startList.personByChipNumber(it)?.id }
         val dump = ChipDump(
             uid = payload.uid,
-            logicalId = payload.logicalId,
+            logicalId = logicalId,
             clearedAt = null,
             punches = punches,
             blockOrder = BlockOrder.Hid,
             pointerEnd = null,
             blockCount = payload.blockCount ?: 0,
+            punchingSystem = system,
+            chipNumber = chipNumber,
         )
         val existing = queueDao.byId(payload.queueId)
         if (existing != null && !payload.replace && existing.punchCount >= dump.punches.size) {
             return
         }
-        val personName = payload.logicalId?.let { startList.person(it)?.name }.orEmpty()
+        val personName = dump.logicalId?.let { startList.person(it)?.name }.orEmpty()
             .ifBlank { existing?.personName.orEmpty() }
         val course = payload.courseHint.ifBlank { existing?.courseName.orEmpty() }
         queueDao.insert(
@@ -221,6 +227,11 @@ class FieldOpApplier(
                 ackedAt = existing?.ackedAt,
                 personName = personName,
                 courseName = course,
+                punchingSystem = system,
+                chipNumber = chipNumber
+                    ?: existing?.chipNumber
+                    ?: dump.logicalId?.takeIf { ru.rogein.chip.parse.isSfrPunching(system) }
+                    ?: 0,
             ),
         )
     }

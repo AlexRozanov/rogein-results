@@ -434,5 +434,6 @@ fun FinishCsvRow.toChipDump(): ChipDump {
         blockOrder = BlockOrder.Hid,
         pointerEnd = 4 + marks.size,
         blockCount = marks.size + 4,
+        chipNumber = bib,
     )
 }

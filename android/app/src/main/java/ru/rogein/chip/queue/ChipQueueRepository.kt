@@ -153,6 +153,7 @@ class ChipQueueRepository(
                 personName = personName,
                 courseName = course,
                 punchingSystem = ru.rogein.chip.parse.normalizePunchingSystem(dump.punchingSystem),
+                chipNumber = queuedChipNumber(dump),
             ),
         )
         if (dump.punches.isNotEmpty()) {
@@ -322,6 +323,9 @@ class ChipQueueRepository(
                 courseName = target?.courseName?.ifBlank { null }
                     ?: source.courseName.ifBlank { person.currentCourse },
                 punchingSystem = target?.punchingSystem ?: source.punchingSystem,
+                chipNumber = person.chipNumber.takeIf { it > 0 }
+                    ?: target?.chipNumber
+                    ?: source.chipNumber,
             ),
         )
         event.clearDidNotFinish(targetLogicalId)
@@ -372,6 +376,7 @@ class ChipQueueRepository(
                 personName = person.name.ifBlank { current?.personName.orEmpty() }.ifBlank { "№ $logicalId" },
                 courseName = current?.courseName?.ifBlank { null } ?: person.currentCourse,
                 punchingSystem = current?.punchingSystem ?: "sfr",
+                chipNumber = person.chipNumber.takeIf { it > 0 } ?: current?.chipNumber ?: 0,
             ),
         )
         event.setDidNotFinish(logicalId)
@@ -668,6 +673,7 @@ class ChipQueueRepository(
                     ChipQueueDatabase.MIGRATION_12_13,
                     ChipQueueDatabase.MIGRATION_13_14,
                     ChipQueueDatabase.MIGRATION_14_15,
+                    ChipQueueDatabase.MIGRATION_15_16,
                 )
                 .build()
             val fieldJournal = FieldJournal.create(appContext, db.fieldJournalDao())
@@ -759,3 +765,12 @@ private fun QueuedChipEntity.toFinishRef() = FinishQueueRef(
     logicalId = logicalId,
     courseName = courseName,
 )
+
+private fun queuedChipNumber(dump: ChipDump): Int {
+    dump.chipNumber?.takeIf { it > 0 }?.let { return it }
+    return if (ru.rogein.chip.parse.isSfrPunching(dump.punchingSystem)) {
+        dump.logicalId ?: 0
+    } else {
+        0
+    }
+}

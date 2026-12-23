@@ -63,6 +63,7 @@ data class SportiduinoDump(
             pointerEnd = null,
             blockCount = pagesRead,
             punchingSystem = PUNCH_SPORTIDUINO,
+            chipNumber = chipNumber,
         )
     }
 }

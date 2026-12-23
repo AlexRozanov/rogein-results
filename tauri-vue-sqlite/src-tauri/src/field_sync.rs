@@ -512,6 +512,17 @@ fn apply_one(conn: &mut Connection, op: &FieldOpEnvelope) -> Result<FieldApplyCh
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
+            let chip_number = payload_i64(&op.payload, "chip_number")
+                .or_else(|| payload_i64(&op.payload, "chipNumber"))
+                .filter(|id| *id > 0);
+            let punching_system = {
+                let raw = payload_str(&op.payload, "punching_system");
+                if raw.is_empty() {
+                    payload_str(&op.payload, "punchingSystem")
+                } else {
+                    raw
+                }
+            };
             apply_field_chip_read(
                 conn,
                 &FieldChipReadInput {
@@ -522,6 +533,8 @@ fn apply_one(conn: &mut Connection, op: &FieldOpEnvelope) -> Result<FieldApplyCh
                     course_hint,
                     replace,
                     name: None,
+                    chip_number,
+                    punching_system,
                 },
             )
         }
@@ -1345,6 +1358,8 @@ mod tests {
                 course_hint: "О457.3".into(),
                 replace: false,
                 name: None,
+                chip_number: None,
+                punching_system: String::new(),
             },
         )
         .unwrap();
@@ -1458,6 +1473,8 @@ mod tests {
                 course_hint: "О457.3".into(),
                 replace: false,
                 name: None,
+                chip_number: None,
+                punching_system: String::new(),
             },
         )
         .unwrap();

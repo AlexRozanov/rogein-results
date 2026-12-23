@@ -3,6 +3,7 @@ package ru.rogein.chip.parse.field
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.rogein.chip.parse.Punch
+import ru.rogein.chip.parse.normalizePunchingSystem
 
 /**
  * Контракт полевого журнала (docs/field-sync.md §3–4, §6).
@@ -104,6 +105,8 @@ data class ChipReadPayload(
     val skipMissingFinish: Boolean,
     val source: String,
     val blockCount: Int?,
+    val punchingSystem: String,
+    val chipNumber: Int?,
 )
 
 fun chipIssuePayloadJson(
@@ -138,6 +141,8 @@ fun chipReadPayloadJson(
     skipMissingFinish: Boolean = false,
     source: String = "nfc",
     blockCount: Int? = null,
+    punchingSystem: String = "sfr",
+    chipNumber: Int? = null,
 ): String {
     return buildString {
         append('{')
@@ -163,6 +168,10 @@ fun chipReadPayloadJson(
         append("\"source\":").append(jsonString(source))
         if (blockCount != null) {
             append(",\"block_count\":").append(blockCount)
+        }
+        append(",\"punching_system\":").append(jsonString(normalizePunchingSystem(punchingSystem)))
+        if (chipNumber != null && chipNumber > 0) {
+            append(",\"chip_number\":").append(chipNumber)
         }
         append('}')
     }
@@ -245,6 +254,16 @@ fun parseChipReadPayload(payloadJson: String): ChipReadPayload {
         skipMissingFinish = obj.optBoolean("skip_missing_finish", false),
         source = obj.optString("source", "nfc"),
         blockCount = if (obj.has("block_count")) obj.optInt("block_count") else null,
+        punchingSystem = normalizePunchingSystem(
+            obj.optString("punching_system").ifBlank { obj.optString("punchingSystem") },
+        ),
+        chipNumber = when {
+            obj.has("chip_number") && !obj.isNull("chip_number") ->
+                obj.optInt("chip_number").takeIf { it > 0 }
+            obj.has("chipNumber") && !obj.isNull("chipNumber") ->
+                obj.optInt("chipNumber").takeIf { it > 0 }
+            else -> null
+        },
     )
 }
 

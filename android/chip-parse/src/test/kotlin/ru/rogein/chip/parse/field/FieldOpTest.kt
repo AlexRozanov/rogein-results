@@ -47,6 +47,37 @@ class FieldOpTest {
         assertTrue(obj.getBoolean("replace"))
         assertTrue(obj.getBoolean("skip_missing_finish"))
         assertEquals(64, obj.getInt("block_count"))
+        assertEquals("sfr", obj.getString("punching_system"))
+    }
+
+    @Test
+    fun chipReadWithoutSystemStaysSfr() {
+        val parsed = parseChipReadPayload(
+            """{"queue_id":"q-old","uid":"AA","logical_id":7,"punches":[{"cp":241,"seconds":3600}]}""",
+        )
+        assertEquals("sfr", parsed.punchingSystem)
+        assertEquals(null, parsed.chipNumber)
+        assertEquals(7, parsed.logicalId)
+    }
+
+    @Test
+    fun chipReadSportiduinoKeepsChipNumberAndSystem() {
+        val raw = chipReadPayloadJson(
+            queueId = "q-sp",
+            uid = "NTAG",
+            logicalId = 12,
+            punches = listOf(FieldOpPunch(240, 36000), FieldOpPunch(245, 37200)),
+            readAtMs = 1L,
+            courseHint = "D1",
+            punchingSystem = "sportiduino",
+            chipNumber = 18428,
+        )
+        val parsed = parseChipReadPayload(raw)
+        assertEquals("sportiduino", parsed.punchingSystem)
+        assertEquals(18428, parsed.chipNumber)
+        assertEquals(12, parsed.logicalId)
+        assertEquals(240, parsed.punches.first().cp)
+        assertEquals(245, parsed.punches.last().cp)
     }
 
     @Test

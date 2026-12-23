@@ -1545,6 +1545,12 @@ struct PhoneSnapshotItem {
     course_name: Option<String>,
     #[serde(default)]
     dnf: bool,
+    #[serde(default, rename = "chipNumber", alias = "chip_number")]
+    chip_number: Option<i64>,
+    /// Снимок везёт систему для журнала и очереди; счёт берёт систему из настроек старта.
+    #[serde(default, rename = "punchingSystem", alias = "punching_system")]
+    #[allow(dead_code)]
+    punching_system: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1755,7 +1761,26 @@ struct PreparedPhoneRow {
 fn phone_item_label(item: &PhoneSnapshotItem) -> String {
     item.logical_id
         .map(|id| id.to_string())
+        .or_else(|| item.chip_number.filter(|id| *id > 0).map(|id| format!("чип {id}")))
         .unwrap_or_else(|| item.uid.clone())
+}
+
+fn phone_resolved_logical_id(
+    conn: &Connection,
+    item: &PhoneSnapshotItem,
+) -> Result<Option<i64>, String> {
+    if let Some(logical_id) = item.logical_id.filter(|id| *id > 0) {
+        return Ok(Some(logical_id));
+    }
+    let Some(chip_number) = item.chip_number.filter(|id| *id > 0) else {
+        return Ok(None);
+    };
+    let hits = protocol_hits_for_chip_number(conn, chip_number)?;
+    if hits.len() == 1 {
+        Ok(hits[0].0.trim().parse::<i64>().ok().filter(|id| *id > 0))
+    } else {
+        Ok(None)
+    }
 }
 
 fn prepare_phone_item(
@@ -1785,7 +1810,7 @@ fn prepare_phone_item(
         let start_time = format!("{} 00:00:00", competition_date.format("%Y-%m-%d"));
         return Ok(Some(PreparedPhoneRow {
             queue_id: item.id.clone(),
-            logical_id: item.logical_id.filter(|id| *id > 0),
+            logical_id: phone_resolved_logical_id(conn, item)?,
             bib,
             uid: item.uid.clone(),
             name,
@@ -1806,12 +1831,16 @@ fn prepare_phone_item(
             ((idx as i64) + 1, *cp, dt.format("%Y-%m-%d %H:%M:%S").to_string())
         })
         .collect();
-    let start_cp = get_settings(conn)?.start_cp.unwrap_or(241);
+    let settings = get_settings(conn)?;
+    let start_cp = settings
+        .start_cp
+        .unwrap_or_else(|| default_start_cp_for(&settings.punching_system));
     let start_idx = punches
         .iter()
         .position(|(cp, _)| *cp == start_cp)
         .unwrap_or(0);
-    let (bib, name, course_name, matched) = match item.logical_id {
+    let resolved_logical_id = phone_resolved_logical_id(conn, item)?;
+    let (bib, name, course_name, matched) = match resolved_logical_id {
         Some(logical_id) => {
             let hits = protocol_hits_for_bib(conn, logical_id)?;
             let stamped_course = item
@@ -1859,7 +1888,7 @@ fn prepare_phone_item(
     };
     Ok(Some(PreparedPhoneRow {
         queue_id: item.id.clone(),
-        logical_id: item.logical_id.filter(|id| *id > 0),
+        logical_id: resolved_logical_id,
         bib,
         uid: item.uid.clone(),
         name,
@@ -1887,7 +1916,8 @@ fn phone_item_identity(
         .as_ref()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty());
-    Ok(match item.logical_id {
+    let resolved_logical_id = phone_resolved_logical_id(conn, item)?;
+    Ok(match resolved_logical_id {
         Some(logical_id) => {
             let hits = protocol_hits_for_bib(conn, logical_id)?;
             if hits.len() == 1 {
@@ -2201,6 +2231,36 @@ fn apply_placeholder_finish_names_from_protocol_tx(tx: &Transaction<'_>) -> Resu
     Ok(updated)
 }
 
+fn protocol_hits_for_chip_number(
+    conn: &Connection,
+    chip_number: i64,
+) -> Result<Vec<(String, String, String)>, String> {
+    let mut stmt = conn
+        .prepare(
+            r#"
+            SELECT TRIM(participant_id), name, TRIM(IFNULL(format_name, ''))
+            FROM start_protocol
+            WHERE chip_number = ?1
+            ORDER BY id
+            "#,
+        )
+        .map_err(|e| format!("prepare chip lookup: {e}"))?;
+    let rows = stmt
+        .query_map(params![chip_number], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| format!("query chip lookup: {e}"))?;
+    let mut hits = Vec::new();
+    for row in rows {
+        hits.push(row.map_err(|e| format!("read chip lookup: {e}"))?);
+    }
+    Ok(hits)
+}
+
 fn protocol_hits_for_bib(
     conn: &Connection,
     logical_id: i64,
@@ -2275,7 +2335,7 @@ pub fn phone_import_summary(
 }
 
 /// Вход chip_read из полевого журнала.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct FieldChipReadInput {
     pub queue_id: String,
     pub uid: String,
@@ -2284,6 +2344,8 @@ pub struct FieldChipReadInput {
     pub course_hint: String,
     pub replace: bool,
     pub name: Option<String>,
+    pub chip_number: Option<i64>,
+    pub punching_system: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2361,6 +2423,15 @@ pub fn apply_field_chip_read(
             }
         },
         dnf: false,
+        chip_number: input.chip_number.filter(|id| *id > 0),
+        punching_system: {
+            let system = input.punching_system.trim();
+            if system.is_empty() {
+                None
+            } else {
+                Some(normalize_punching_system(system))
+            }
+        },
     };
     let Some(row) = prepare_phone_item(conn, &item, competition_date, orient)? else {
         return Ok(FieldApplyChange::Skipped);
@@ -15377,6 +15448,8 @@ mod tests {
                 course_hint: String::new(),
                 replace: false,
                 name: None,
+                chip_number: None,
+                punching_system: String::new(),
             },
         )
         .unwrap();
@@ -15400,6 +15473,8 @@ mod tests {
                 course_hint: String::new(),
                 replace: false,
                 name: None,
+                chip_number: None,
+                punching_system: String::new(),
             },
         )
         .unwrap();
@@ -15458,6 +15533,8 @@ mod tests {
                 course_hint: "спринт".to_string(),
                 replace: false,
                 name: None,
+                chip_number: None,
+                punching_system: String::new(),
             },
         )
         .unwrap();
@@ -15472,6 +15549,8 @@ mod tests {
                 course_hint: "спринт".to_string(),
                 replace: false,
                 name: None,
+                chip_number: None,
+                punching_system: String::new(),
             },
         )
         .unwrap();
@@ -15607,6 +15686,8 @@ mod tests {
                 course_hint: String::new(),
                 replace: false,
                 name: None,
+                chip_number: None,
+                punching_system: String::new(),
             },
         )
         .unwrap();
@@ -17067,6 +17148,186 @@ mod tests {
         assert_eq!(pack.formats[0].cp_type_rules[0].r#type, "обычный");
         assert_eq!(pack.formats[0].cp_type_rules[0].max_count, Some(1));
         assert_eq!(pack.legends.len(), 3);
+    }
+
+    #[test]
+    fn sportiduino_phone_snapshot_scores_with_240_and_245() {
+        let mut conn = memory_db();
+        set_setting_value(&conn, "sport_kind", "orient").unwrap();
+        set_setting_value(&conn, "competition_date", "2026-08-02").unwrap();
+        set_setting_value(&conn, "start_mode", "station").unwrap();
+        set_setting_value(&conn, "punching_system", "sportiduino").unwrap();
+        set_setting_value(&conn, "start_cp", "240").unwrap();
+        set_setting_value(&conn, "finish_cp", "245").unwrap();
+        import_courses_content(&conn, "спринт;31\n", true).unwrap();
+        import_start_protocol_content(
+            &conn,
+            "номер;фио;дистанция;номер чипа\n12;Иванов;спринт;18428\n",
+            true,
+        )
+        .unwrap();
+        let body = r#"{
+            "items":[{
+                "id":"q-sp",
+                "uid":"NTAG1",
+                "logicalId":12,
+                "chipNumber":18428,
+                "punchingSystem":"sportiduino",
+                "courseName":"спринт",
+                "punches":[
+                    {"cp":240,"time":"10:00:00"},
+                    {"cp":31,"time":"10:10:00"},
+                    {"cp":245,"time":"10:21:33"}
+                ]
+            }]
+        }"#;
+        let summary = import_phone_snapshot(&mut conn, body).unwrap();
+        assert_eq!(summary.imported, 1);
+        assert_eq!(summary.unmatched, 0);
+        let start_time: String = conn
+            .query_row(
+                "SELECT start_time FROM participants WHERE CAST(TRIM(participant_id) AS INTEGER) = 12",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(start_time, "2026-08-02 10:00:00");
+        let elapsed: i64 = conn
+            .query_row(
+                "SELECT elapsed_seconds FROM results WHERE CAST(TRIM(participant_id) AS INTEGER) = 12",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(elapsed, 21 * 60 + 33);
+    }
+
+    #[test]
+    fn sportiduino_snapshot_finds_person_by_chip_number() {
+        let mut conn = memory_db();
+        set_setting_value(&conn, "sport_kind", "orient").unwrap();
+        set_setting_value(&conn, "competition_date", "2026-08-02").unwrap();
+        set_setting_value(&conn, "start_mode", "station").unwrap();
+        set_setting_value(&conn, "punching_system", "sportiduino").unwrap();
+        set_setting_value(&conn, "start_cp", "240").unwrap();
+        set_setting_value(&conn, "finish_cp", "245").unwrap();
+        import_courses_content(&conn, "спринт;31\n", true).unwrap();
+        import_start_protocol_content(
+            &conn,
+            "номер;фио;дистанция;номер чипа\n12;Иванов;спринт;18428\n",
+            true,
+        )
+        .unwrap();
+        let body = r#"{
+            "items":[{
+                "id":"q-chip",
+                "uid":"NTAG2",
+                "logicalId":null,
+                "chipNumber":18428,
+                "punchingSystem":"sportiduino",
+                "courseName":"спринт",
+                "punches":[
+                    {"cp":240,"time":"11:00:00"},
+                    {"cp":245,"time":"11:05:00"}
+                ]
+            }]
+        }"#;
+        let summary = import_phone_snapshot(&mut conn, body).unwrap();
+        assert_eq!(summary.imported, 1);
+        assert_eq!(summary.unmatched, 0);
+        let bib: String = conn
+            .query_row(
+                "SELECT participant_id FROM participants WHERE name = 'Иванов'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(bib.trim(), "12");
+        let elapsed: i64 = conn
+            .query_row(
+                "SELECT elapsed_seconds FROM results WHERE name = 'Иванов'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(elapsed, 5 * 60);
+    }
+
+    #[test]
+    fn field_chip_read_sportiduino_scores_240_and_245() {
+        let mut conn = memory_db();
+        set_setting_value(&conn, "sport_kind", "orient").unwrap();
+        set_setting_value(&conn, "competition_date", "2026-08-02").unwrap();
+        set_setting_value(&conn, "start_mode", "station").unwrap();
+        set_setting_value(&conn, "punching_system", "sportiduino").unwrap();
+        set_setting_value(&conn, "start_cp", "240").unwrap();
+        set_setting_value(&conn, "finish_cp", "245").unwrap();
+        import_courses_content(&conn, "спринт;31\n", true).unwrap();
+        import_start_protocol_content(
+            &conn,
+            "номер;фио;дистанция;номер чипа\n12;Иванов;спринт;18428\n",
+            true,
+        )
+        .unwrap();
+        apply_field_chip_read(
+            &mut conn,
+            &FieldChipReadInput {
+                queue_id: "q-sp-field".to_string(),
+                uid: "NTAG4".to_string(),
+                logical_id: Some(12),
+                punches: vec![(240, 10 * 3600), (31, 10 * 3600 + 600), (245, 10 * 3600 + 21 * 60 + 33)],
+                course_hint: "спринт".to_string(),
+                replace: false,
+                name: None,
+                chip_number: Some(18428),
+                punching_system: "sportiduino".to_string(),
+            },
+        )
+        .unwrap();
+        recalculate(&mut conn).unwrap();
+        let elapsed: i64 = conn
+            .query_row(
+                "SELECT elapsed_seconds FROM results WHERE CAST(TRIM(participant_id) AS INTEGER) = 12",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(elapsed, 21 * 60 + 33);
+    }
+
+    #[test]
+    fn sportiduino_start_window_uses_settings_when_start_cp_missing() {
+        let mut conn = memory_db();
+        set_setting_value(&conn, "sport_kind", "orient").unwrap();
+        set_setting_value(&conn, "competition_date", "2026-08-02").unwrap();
+        set_setting_value(&conn, "punching_system", "sportiduino").unwrap();
+        conn.execute("DELETE FROM settings WHERE key = 'start_cp'", [])
+            .unwrap();
+        import_start_protocol_content(
+            &conn,
+            "номер;фио;дистанция;номер чипа\n12;Иванов;спринт;18428\n",
+            true,
+        )
+        .unwrap();
+        let body = r#"{
+            "items":[{
+                "id":"q-fallback",
+                "uid":"NTAG3",
+                "logicalId":12,
+                "chipNumber":18428,
+                "punchingSystem":"sportiduino",
+                "punches":[
+                    {"cp":31,"time":"09:50:00"},
+                    {"cp":240,"time":"10:00:00"},
+                    {"cp":245,"time":"10:10:00"}
+                ]
+            }]
+        }"#;
+        import_phone_snapshot(&mut conn, body).unwrap();
+        let start_time: String = conn
+            .query_row("SELECT start_time FROM participants", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(start_time, "2026-08-02 10:00:00");
     }
 
     fn build_event_pack_after_switch_orient(conn: &Connection) -> Result<EventPack, String> {

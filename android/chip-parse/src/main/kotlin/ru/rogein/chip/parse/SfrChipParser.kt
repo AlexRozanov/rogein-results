@@ -73,6 +73,7 @@ object SfrChipParser {
             blockOrder = order,
             pointerEnd = pointerEnd,
             blockCount = declaredBlockCount.coerceIn(MIN_BLOCK_COUNT, BLOCK_COUNT),
+            chipNumber = logicalId,
         )
     }
 

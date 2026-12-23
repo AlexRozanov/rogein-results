@@ -222,6 +222,8 @@ class FieldJournal(
                 skipMissingFinish = skipMissingFinish,
                 source = source,
                 blockCount = dump.blockCount,
+                punchingSystem = ru.rogein.chip.parse.normalizePunchingSystem(dump.punchingSystem),
+                chipNumber = dump.chipNumber,
             ),
             eventSlug = eventSlug,
         )
