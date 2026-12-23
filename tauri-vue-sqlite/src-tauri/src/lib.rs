@@ -1821,6 +1821,7 @@ fn add_start_protocol_entry(
     gender: Option<String>,
     birth_date_raw: Option<String>,
     course_name: Option<String>,
+    chip_number: Option<i64>,
 ) -> Result<StartProtocolRow, String> {
     let _guard = state
         .db_lock
@@ -1835,6 +1836,7 @@ fn add_start_protocol_entry(
         gender,
         birth_date_raw,
         course_name,
+        chip_number,
     )
 }
 

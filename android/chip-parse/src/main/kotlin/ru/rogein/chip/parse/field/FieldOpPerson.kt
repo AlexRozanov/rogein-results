@@ -10,6 +10,7 @@ data class PersonUpsertPayload(
     val birthDate: String,
     val course: String,
     val courses: List<String>,
+    val chipNumber: Int = 0,
 )
 
 data class PersonCoursePayload(
@@ -29,6 +30,7 @@ fun personUpsertPayloadJson(
     birthDate: String,
     course: String,
     courses: List<String>,
+    chipNumber: Int = 0,
 ): String {
     val obj = JSONObject()
         .put("logical_id", logicalId)
@@ -39,6 +41,7 @@ fun personUpsertPayloadJson(
     val arr = JSONArray()
     courses.forEach { arr.put(it) }
     obj.put("courses", arr)
+    obj.put("chip_number", ru.rogein.chip.parse.resolvedChipNumber(logicalId, chipNumber))
     return obj.toString()
 }
 
@@ -78,6 +81,7 @@ fun parsePersonUpsertPayload(payloadJson: String): PersonUpsertPayload {
         birthDate = obj.optString("birth_date"),
         course = course,
         courses = courses.ifEmpty { listOfNotNull(course.takeIf { it.isNotBlank() }) },
+        chipNumber = obj.optInt("chip_number", obj.optInt("chipNumber", 0)),
     )
 }
 

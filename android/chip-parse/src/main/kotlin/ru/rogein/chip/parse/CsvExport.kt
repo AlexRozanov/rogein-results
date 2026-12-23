@@ -111,11 +111,15 @@ object CsvExport {
     fun protocol(rows: List<ProtocolCsvRow>): String {
         require(rows.isNotEmpty()) { "Нет участников для экспорта" }
         val out = StringBuilder()
-        out.appendLine(listOf("номер", "фио", "дистанция").joinToString(";") { csvField(it) })
+        out.appendLine(listOf("номер", "фио", "дистанция", "номер чипа").joinToString(";") { csvField(it) })
         for (row in rows) {
             out.appendLine(
-                listOf(row.id.toString(), row.name.ifBlank { "без ФИО" }, row.course)
-                    .joinToString(";") { csvField(it) },
+                listOf(
+                    row.id.toString(),
+                    row.name.ifBlank { "без ФИО" },
+                    row.course,
+                    resolvedChipNumber(row.id, row.chipNumber).toString(),
+                ).joinToString(";") { csvField(it) },
             )
         }
         return out.toString()

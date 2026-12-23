@@ -552,7 +552,18 @@ fn apply_one(conn: &mut Connection, op: &FieldOpEnvelope) -> Result<FieldApplyCh
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            apply_field_person_upsert(conn, logical_id, &name, &gender, &birth, &course, &courses)
+            let chip_number = payload_i64(&op.payload, "chip_number")
+                .or_else(|| payload_i64(&op.payload, "chipNumber"));
+            apply_field_person_upsert(
+                conn,
+                logical_id,
+                &name,
+                &gender,
+                &birth,
+                &course,
+                &courses,
+                chip_number,
+            )
         }
         "correction_add_cp" => {
             let correction_id = payload_str(&op.payload, "correction_id");

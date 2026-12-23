@@ -662,6 +662,7 @@ class ChipQueueRepository(
                     ChipQueueDatabase.MIGRATION_10_11,
                     ChipQueueDatabase.MIGRATION_11_12,
                     ChipQueueDatabase.MIGRATION_12_13,
+                    ChipQueueDatabase.MIGRATION_13_14,
                 )
                 .build()
             val fieldJournal = FieldJournal.create(appContext, db.fieldJournalDao())

@@ -37,6 +37,7 @@ const formatRows = ref<StartProtocolFormatOption[]>([]);
 const localBusy = ref(false);
 const error = ref("");
 const participantId = ref("");
+const chipNumber = ref("");
 const name = ref("");
 const formatId = ref("");
 const courseName = ref("");
@@ -70,6 +71,7 @@ function normalizeGender(value: string | null | undefined): "мужской" | "
 
 function applyInitial(draft: AddToStartProtocolDraft | null | undefined) {
   participantId.value = String(draft?.participant_id || "").trim();
+  chipNumber.value = "";
   name.value = String(draft?.name || "").trim();
   formatId.value = draft?.format_id != null ? String(draft.format_id) : "";
   courseName.value = "";
@@ -134,6 +136,7 @@ async function save() {
       gender: props.isOrient ? null : gender.value,
       birthDateRaw: props.isOrient ? null : isoDateToRu(birthDateIso.value) || null,
       courseName: props.isOrient ? courseName.value.trim() : null,
+      chipNumber: chipNumber.value.trim() ? Number(chipNumber.value.trim()) : null,
     });
     await invoke("recalculate_results");
     emit("status", `Участник «${personName}» (#${pid}) добавлен в стартовый протокол.`);
@@ -188,7 +191,17 @@ async function save() {
           <input
             v-model="participantId"
             type="text"
-            placeholder="Номер чипа"
+            placeholder="Стартовый номер"
+            :disabled="localBusy || busy"
+            @keyup.enter="save"
+          />
+        </label>
+        <label>
+          Номер чипа:
+          <input
+            v-model="chipNumber"
+            type="text"
+            placeholder="Как на чипе, если пусто — как стартовый номер"
             :disabled="localBusy || busy"
             @keyup.enter="save"
           />

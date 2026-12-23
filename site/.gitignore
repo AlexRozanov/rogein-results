@@ -1,5 +1,6 @@
 media/**
 !media/.gitkeep
+android-app/*.apk
 api/target
 api/.env
 web/node_modules

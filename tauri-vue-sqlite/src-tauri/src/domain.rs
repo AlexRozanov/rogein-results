@@ -192,6 +192,8 @@ pub struct StartProtocolRow {
     pub team_size: i64,
     pub teammates: String,
     pub has_result: bool,
+    #[serde(default)]
+    pub chip_number: Option<i64>,
     pub is_incomplete: bool,
     pub missing_format: bool,
     #[serde(default)]
@@ -654,6 +656,24 @@ pub(crate) fn ensure_schema_extras(conn: &Connection) -> Result<(), String> {
         )
         .map_err(|e| format!("add start_protocol.team_id: {e}"))?;
     }
+    if !table_has_column(conn, "start_protocol", "chip_number")? {
+        conn.execute(
+            "ALTER TABLE start_protocol ADD COLUMN chip_number INTEGER NULL",
+            [],
+        )
+        .map_err(|e| format!("add start_protocol.chip_number: {e}"))?;
+    }
+    conn.execute(
+        r#"
+        UPDATE start_protocol
+        SET chip_number = CAST(TRIM(participant_id) AS INTEGER)
+        WHERE (chip_number IS NULL OR chip_number <= 0)
+          AND TRIM(participant_id) GLOB '[0-9]*'
+          AND TRIM(participant_id) NOT GLOB '*[^0-9]*'
+        "#,
+        [],
+    )
+    .map_err(|e| format!("fill start_protocol.chip_number: {e}"))?;
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_start_protocol_team ON start_protocol(team_id)",
         [],
@@ -965,7 +985,8 @@ const START_PROTOCOL_ROW_SELECT: &str = r#"
           AND TRIM(sp.participant_id) GLOB '[0-9]*'
           AND TRIM(sp.participant_id) NOT GLOB '*[^0-9]*'
           AND CAST(TRIM(p.participant_id) AS INTEGER) = CAST(TRIM(sp.participant_id) AS INTEGER)
-    ) as has_result
+    ) as has_result,
+    sp.chip_number
 "#;
 
 fn map_start_protocol_row(
@@ -987,6 +1008,7 @@ fn map_start_protocol_row(
         team_size: r.get(10)?,
         teammates: r.get(11)?,
         has_result: r.get(12)?,
+        chip_number: r.get(13)?,
         is_incomplete: r.get(incomplete_idx)?,
         missing_format: r.get(missing_idx)?,
         courses: Vec::new(),
@@ -2581,10 +2603,12 @@ pub fn apply_field_person_upsert(
     birth_date: &str,
     course: &str,
     courses: &[String],
+    chip_number: Option<i64>,
 ) -> Result<FieldApplyChange, String> {
     if logical_id <= 0 {
         return Ok(FieldApplyChange::Skipped);
     }
+    let resolved_chip = chip_number.filter(|value| *value > 0);
     let bib = logical_id.to_string();
     let phone_name = name.trim();
     let phone_format = course.trim();
@@ -2614,8 +2638,8 @@ pub fn apply_field_person_upsert(
                 r#"
                 INSERT INTO start_protocol(
                     participant_id, name, format_id, format_name,
-                    gender, birth_date_raw, birth_date_iso, source_row
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, NULL)
+                    gender, birth_date_raw, birth_date_iso, source_row, chip_number
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?)
                 "#,
                 params![
                     bib,
@@ -2628,7 +2652,8 @@ pub fn apply_field_person_upsert(
                         Some(gender.trim())
                     },
                     phone_birth_raw.as_deref(),
-                    phone_birth_iso.as_deref()
+                    phone_birth_iso.as_deref(),
+                    resolved_chip.or(Some(logical_id))
                 ],
             )
             .map_err(|e| format!("field person_upsert insert: {e}"))?;
@@ -2636,6 +2661,7 @@ pub fn apply_field_person_upsert(
             if !format_name.is_empty() {
                 link_protocol_course_tx(&tx, entry_id, &format_name)?;
             }
+            set_protocol_chip_number_tx(&tx, entry_id, resolved_chip.or(Some(logical_id)))?;
             for extra in courses {
                 let c = extra.trim();
                 if c.is_empty() || c.eq_ignore_ascii_case(&format_name) {
@@ -2677,8 +2703,13 @@ pub fn apply_field_person_upsert(
                 .map_err(|e| format!("field person_upsert course: {e}"))?;
                 link_protocol_course_tx(&tx, entry_id, &course_name)?;
             }
+            if let Some(chip) = resolved_chip {
+                set_protocol_chip_number_tx(&tx, entry_id, Some(chip))?;
+            }
         }
     }
+    fill_missing_chip_numbers_tx(&tx)?;
+    ensure_unique_chip_numbers_tx(&tx)?;
     tx.commit()
         .map_err(|e| format!("commit field person_upsert: {e}"))?;
     Ok(FieldApplyChange::Applied)
@@ -2718,7 +2749,7 @@ pub fn apply_field_person_course(
     course: &str,
     courses: &[String],
 ) -> Result<FieldApplyChange, String> {
-    apply_field_person_upsert(conn, logical_id, "", "", "", course, courses)
+    apply_field_person_upsert(conn, logical_id, "", "", "", course, courses, None)
 }
 
 pub fn apply_field_team_join(
@@ -3302,6 +3333,8 @@ struct PhoneProtocolPerson {
     birth_date: String,
     #[serde(default, alias = "teamId")]
     team_id: Option<i64>,
+    #[serde(default, alias = "chipNumber")]
+    chip_number: Option<i64>,
 }
 
 pub fn import_phone_protocol(
@@ -3360,6 +3393,8 @@ pub fn import_phone_protocol(
                 if !format_name.is_empty() {
                     link_protocol_course_tx(&tx, entry_id, &format_name)?;
                 }
+                let chip = person.chip_number.filter(|value| *value > 0).or(Some(id));
+                set_protocol_chip_number_tx(&tx, entry_id, chip)?;
                 added += 1;
                 changed = true;
             }
@@ -3446,6 +3481,9 @@ pub fn import_phone_protocol(
                     if !next_format_name.is_empty() {
                         link_protocol_course_tx(&tx, entry_id, &next_format_name)?;
                     }
+                    if let Some(chip) = person.chip_number.filter(|value| *value > 0) {
+                        set_protocol_chip_number_tx(&tx, entry_id, Some(chip))?;
+                    }
                     let _ = existing_name;
                     updated += 1;
                     changed = true;
@@ -3458,6 +3496,8 @@ pub fn import_phone_protocol(
     if team_updated > 0 {
         changed = true;
     }
+    fill_missing_chip_numbers_tx(&tx)?;
+    ensure_unique_chip_numbers_tx(&tx)?;
     if changed {
         apply_placeholder_finish_names_from_protocol_tx(&tx)?;
         recalculate_tx(&tx)?;
@@ -3636,11 +3676,17 @@ pub fn import_start_protocol_content(
             .map_err(|e| format!("clear start protocol: {e}"))?;
     }
 
+    let chip_col = chip_column_index(&headers);
     let (imported_rows, missing_course_count) = if orient {
-        import_orient_start_protocol_rows(&tx, &mut reader, reset)?
+        import_orient_start_protocol_rows(&tx, &mut reader, reset, chip_col)?
     } else {
-        (import_rogaine_start_protocol_rows(&tx, &mut reader, reset)?, 0)
+        (
+            import_rogaine_start_protocol_rows(&tx, &mut reader, reset, chip_col)?,
+            0,
+        )
     };
+    fill_missing_chip_numbers_tx(&tx)?;
+    ensure_unique_chip_numbers_tx(&tx)?;
     sync_start_protocol_format_ids_tx(&tx)?;
     let linked_finish_names = apply_placeholder_finish_names_from_protocol_tx(&tx)?;
     recalculate_tx(&tx)?;
@@ -3663,6 +3709,7 @@ fn import_rogaine_start_protocol_rows<R: std::io::Read>(
     tx: &Transaction<'_>,
     reader: &mut csv::Reader<R>,
     reset: bool,
+    chip_col: Option<usize>,
 ) -> Result<i64, String> {
     let mut imported_rows = 0_i64;
     let upsert_sql = if reset {
@@ -3712,6 +3759,7 @@ fn import_rogaine_start_protocol_rows<R: std::io::Read>(
             Some(ensure_format_id_tx(tx, &format_name)?)
         };
         let birth_date_iso = parse_birth_date_ru(&birth_date_raw);
+        let chip_number = chip_number_from_row(&rec, chip_col, &participant_id, source_row)?;
         let changed = stmt
             .execute(params![
                 participant_id,
@@ -3731,8 +3779,9 @@ fn import_rogaine_start_protocol_rows<R: std::io::Read>(
         if changed > 0 {
             imported_rows += 1;
         }
-        if !format_name.is_empty() {
-            if let Some(protocol_id) = find_protocol_id_tx(tx, &participant_id, &name)? {
+        if let Some(protocol_id) = find_protocol_id_tx(tx, &participant_id, &name)? {
+            set_protocol_chip_number_tx(tx, protocol_id, chip_number)?;
+            if !format_name.is_empty() {
                 link_protocol_course_tx(tx, protocol_id, &format_name)?;
             }
         }
@@ -3744,6 +3793,7 @@ fn import_orient_start_protocol_rows<R: std::io::Read>(
     tx: &Transaction<'_>,
     reader: &mut csv::Reader<R>,
     reset: bool,
+    chip_col: Option<usize>,
 ) -> Result<(i64, i64), String> {
     let mut imported_rows = 0_i64;
     let mut missing_course_count = 0_i64;
@@ -3767,6 +3817,7 @@ fn import_orient_start_protocol_rows<R: std::io::Read>(
         } else {
             Some(ensure_course_name_tx(tx, &course_raw)?)
         };
+        let chip_number = chip_number_from_row(&rec, chip_col, &participant_id, source_row)?;
         let existing = find_protocol_by_bib_tx(tx, &participant_id)?;
         if let Some((protocol_id, old_name)) = existing {
             if old_name != name {
@@ -3795,6 +3846,7 @@ fn import_orient_start_protocol_rows<R: std::io::Read>(
                 )
                 .map_err(|e| format!("clear start protocol course {source_row}: {e}"))?;
             }
+            set_protocol_chip_number_tx(tx, protocol_id, chip_number)?;
             imported_rows += 1;
         } else {
             let (format_id, format_name): (Option<i64>, String) = match &course_name {
@@ -3804,10 +3856,10 @@ fn import_orient_start_protocol_rows<R: std::io::Read>(
             tx.execute(
                 r#"
                 INSERT INTO start_protocol(
-                    participant_id, name, format_id, format_name, gender, birth_date_raw, birth_date_iso, source_row
-                ) VALUES(?, ?, ?, ?, NULL, NULL, NULL, ?)
+                    participant_id, name, format_id, format_name, gender, birth_date_raw, birth_date_iso, source_row, chip_number
+                ) VALUES(?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
                 "#,
-                params![participant_id, name, format_id, format_name, source_row],
+                params![participant_id, name, format_id, format_name, source_row, chip_number],
             )
             .map_err(|e| format!("insert start protocol row {source_row}: {e}"))?;
             if let Some(course) = course_name {
@@ -7328,7 +7380,7 @@ pub fn query_start_protocol(
         .map_err(|e| format!("prepare start protocol query: {e}"))?;
     let rows = stmt
         .query_map(rusqlite::params_from_iter(params_dyn), |r| {
-            map_start_protocol_row(r, 13, 14)
+            map_start_protocol_row(r, 14, 15)
         })
         .map_err(|e| format!("query start protocol: {e}"))?;
 
@@ -10409,7 +10461,7 @@ fn load_start_protocol_row(conn: &Connection, entry_id: i64) -> Result<StartProt
         WHERE sp.id = ?
         "#
     );
-    conn.query_row(&query, params![entry_id], |r| map_start_protocol_row(r, 13, 14))
+    conn.query_row(&query, params![entry_id], |r| map_start_protocol_row(r, 14, 15))
         .map_err(|e| format!("load start protocol entry: {e}"))
         .and_then(|mut row| {
             attach_start_protocol_courses(conn, std::slice::from_mut(&mut row))?;
@@ -10593,11 +10645,20 @@ pub fn add_start_protocol_entry(
     gender: Option<String>,
     birth_date_raw: Option<String>,
     course_name: Option<String>,
+    chip_number: Option<i64>,
 ) -> Result<StartProtocolRow, String> {
     let pid = participant_id.trim().to_string();
     let name = name.trim().to_string();
     if pid.is_empty() || name.is_empty() {
         return Err("Поля id и имя обязательны".to_string());
+    }
+    let resolved_chip = chip_number
+        .filter(|value| *value > 0)
+        .or_else(|| default_chip_from_bib(&pid));
+    if let Some(value) = resolved_chip {
+        if !(1..=65_535).contains(&value) {
+            return Err("Номер чипа должен быть от 1 до 65535".to_string());
+        }
     }
     let orient = is_course_order_kind(&get_settings(conn)?.sport_kind);
     let course = course_name
@@ -10620,6 +10681,8 @@ pub fn add_start_protocol_entry(
                 params![name, existing_id],
             )
             .map_err(|e| format!("update existing start protocol name: {e}"))?;
+            set_protocol_chip_number_tx(&tx, existing_id, resolved_chip)?;
+            ensure_unique_chip_numbers_tx(&tx)?;
             apply_placeholder_finish_names_from_protocol_tx(&tx)?;
             recalculate_tx(&tx)?;
             tx.commit()
@@ -10658,8 +10721,8 @@ pub fn add_start_protocol_entry(
     tx.execute(
         r#"
         INSERT INTO start_protocol(
-            participant_id, name, format_id, format_name, gender, birth_date_raw, birth_date_iso, source_row
-        ) VALUES(?, ?, ?, ?, ?, ?, ?, NULL)
+            participant_id, name, format_id, format_name, gender, birth_date_raw, birth_date_iso, source_row, chip_number
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?)
         "#,
         params![
             pid,
@@ -10668,7 +10731,8 @@ pub fn add_start_protocol_entry(
             format_name,
             gender_clean,
             birth_raw_clean,
-            birth_iso
+            birth_iso,
+            resolved_chip
         ],
     )
     .map_err(|e| {
@@ -10683,6 +10747,7 @@ pub fn add_start_protocol_entry(
     if !format_name.is_empty() {
         link_protocol_course_tx(&tx, entry_id, &format_name)?;
     }
+    ensure_unique_chip_numbers_tx(&tx)?;
     apply_placeholder_finish_names_from_protocol_tx(&tx)?;
     recalculate_tx(&tx)?;
     tx.commit()
@@ -10707,13 +10772,20 @@ pub fn update_start_protocol_entry(
     }
     let exists = conn
         .query_row(
-            "SELECT format_id, team_id FROM start_protocol WHERE id = ? LIMIT 1",
+            "SELECT format_id, team_id, participant_id, chip_number FROM start_protocol WHERE id = ? LIMIT 1",
             params![entry_id],
-            |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?)),
+            |r| {
+                Ok((
+                    r.get::<_, Option<i64>>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                ))
+            },
         )
         .optional()
         .map_err(|e| format!("check start protocol entry exists: {e}"))?;
-    let Some((old_format_id, old_team_id)) = exists else {
+    let Some((old_format_id, old_team_id, old_pid, old_chip)) = exists else {
         return Err(format!("Запись стартового протокола id={entry_id} не найдена"));
     };
 
@@ -10771,6 +10843,12 @@ pub fn update_start_protocol_entry(
     })?;
     if !format_name.is_empty() {
         link_protocol_course_tx(&tx, entry_id, &format_name)?;
+    }
+    let old_bib = default_chip_from_bib(&old_pid);
+    let new_bib = default_chip_from_bib(&pid);
+    if old_chip.is_none() || old_chip == old_bib {
+        set_protocol_chip_number_tx(&tx, entry_id, new_bib)?;
+        ensure_unique_chip_numbers_tx(&tx)?;
     }
     apply_placeholder_finish_names_from_protocol_tx(&tx)?;
     recalculate_tx(&tx)?;
@@ -11389,6 +11467,8 @@ pub struct StartPackPerson {
     pub name: String,
     pub courses: Vec<String>,
     pub current_course: String,
+    #[serde(default)]
+    pub chip_number: i64,
 }
 
 pub fn build_start_pack(conn: &Connection) -> Result<StartPack, String> {
@@ -11422,6 +11502,7 @@ pub fn build_start_pack(conn: &Connection) -> Result<StartPack, String> {
                 row.courses
             },
             current_course: row.format_name.trim().to_string(),
+            chip_number: row.chip_number.filter(|value| *value > 0).unwrap_or(id),
         });
     }
     let map_scale_denominator = get_map_scale_denominator(conn)?;
@@ -11511,6 +11592,7 @@ fn start_pack_revision(
         person.name.hash(&mut hasher);
         person.courses.hash(&mut hasher);
         person.current_course.hash(&mut hasher);
+        person.chip_number.hash(&mut hasher);
     }
     map_scale_denominator.hash(&mut hasher);
     for (cp, xy) in control_positions_mm {
@@ -14016,6 +14098,101 @@ fn field(rec: &StringRecord, idx: usize) -> String {
     rec.get(idx).unwrap_or("").trim().to_string()
 }
 
+fn chip_column_index(headers: &csv::StringRecord) -> Option<usize> {
+    headers.iter().position(|header| {
+        let text = header.trim().to_lowercase();
+        text.contains("чип") || text == "chip" || text == "chip_number" || text == "chipnumber"
+    })
+}
+
+fn default_chip_from_bib(participant_id: &str) -> Option<i64> {
+    participant_id
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|value| *value > 0)
+}
+
+fn parse_optional_chip_number(raw: &str, source_row: i64) -> Result<Option<i64>, String> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let value = text.parse::<i64>().map_err(|_| {
+        format!("Строка {source_row}: некорректный номер чипа «{text}»")
+    })?;
+    if !(1..=65_535).contains(&value) {
+        return Err(format!(
+            "Строка {source_row}: номер чипа должен быть от 1 до 65535"
+        ));
+    }
+    Ok(Some(value))
+}
+
+fn chip_number_from_row(
+    rec: &StringRecord,
+    chip_col: Option<usize>,
+    participant_id: &str,
+    source_row: i64,
+) -> Result<Option<i64>, String> {
+    if let Some(idx) = chip_col {
+        if let Some(value) = parse_optional_chip_number(&field(rec, idx), source_row)? {
+            return Ok(Some(value));
+        }
+    }
+    Ok(default_chip_from_bib(participant_id))
+}
+
+fn set_protocol_chip_number_tx(
+    tx: &Transaction<'_>,
+    protocol_id: i64,
+    chip_number: Option<i64>,
+) -> Result<(), String> {
+    tx.execute(
+        "UPDATE start_protocol SET chip_number = ? WHERE id = ?",
+        params![chip_number, protocol_id],
+    )
+    .map_err(|e| format!("set chip_number: {e}"))?;
+    Ok(())
+}
+
+fn fill_missing_chip_numbers_tx(tx: &Transaction<'_>) -> Result<(), String> {
+    tx.execute(
+        r#"
+        UPDATE start_protocol
+        SET chip_number = CAST(TRIM(participant_id) AS INTEGER)
+        WHERE (chip_number IS NULL OR chip_number <= 0)
+          AND TRIM(participant_id) GLOB '[0-9]*'
+          AND TRIM(participant_id) NOT GLOB '*[^0-9]*'
+        "#,
+        [],
+    )
+    .map_err(|e| format!("fill chip_number: {e}"))?;
+    Ok(())
+}
+
+fn ensure_unique_chip_numbers_tx(tx: &Transaction<'_>) -> Result<(), String> {
+    let mut stmt = tx
+        .prepare(
+            r#"
+            SELECT chip_number, COUNT(*)
+            FROM start_protocol
+            WHERE chip_number IS NOT NULL AND chip_number > 0
+            GROUP BY chip_number
+            HAVING COUNT(*) > 1
+            "#,
+        )
+        .map_err(|e| format!("prepare unique chip_number: {e}"))?;
+    let mut rows = stmt
+        .query([])
+        .map_err(|e| format!("query unique chip_number: {e}"))?;
+    if let Some(row) = rows.next().map_err(|e| format!("read unique chip_number: {e}"))? {
+        let chip: i64 = row.get(0).map_err(|e| format!("chip_number: {e}"))?;
+        return Err(format!("Номер чипа {chip} стоит у нескольких участников"));
+    }
+    Ok(())
+}
+
 fn normalize_competition_time(value: &str) -> Result<String, String> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -14873,6 +15050,29 @@ mod tests {
         let b = build_start_pack(&conn).unwrap();
         assert_eq!(a.revision, b.revision);
         assert_eq!(a.people.len(), 1);
+        assert_eq!(a.people[0].chip_number, 8);
+    }
+
+    #[test]
+    fn start_protocol_keeps_chip_number_when_it_differs_from_bib() {
+        let conn = memory_db();
+        set_setting_value(&conn, "sport_kind", "orient").unwrap();
+        import_start_protocol_content(
+            &conn,
+            "номер;фио;дистанция;номер чипа\n12;Иванов Иван;D1;18428\n",
+            true,
+        )
+        .unwrap();
+        let pack = build_start_pack(&conn).unwrap();
+        assert_eq!(pack.people[0].id, 12);
+        assert_eq!(pack.people[0].chip_number, 18428);
+        let err = import_start_protocol_content(
+            &conn,
+            "номер;фио;дистанция;номер чипа\n12;Иванов Иван;D1;100\n13;Петров;D1;100\n",
+            true,
+        )
+        .unwrap_err();
+        assert!(err.contains("100"));
     }
 
     #[test]

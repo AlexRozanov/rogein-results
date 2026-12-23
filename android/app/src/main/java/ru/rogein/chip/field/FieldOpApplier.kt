@@ -53,6 +53,7 @@ class FieldOpApplier(
                     birthDate = p.birthDate,
                     course = p.course,
                     courses = p.courses,
+                    chipNumber = p.chipNumber,
                 )
             }
             FieldOpType.PERSON_DELETE -> {

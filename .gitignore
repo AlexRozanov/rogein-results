@@ -18,6 +18,7 @@ site/api/target
 site/web/node_modules
 site/web/dist
 site/media/events
+site/media/bulletins
 
 android/local.properties
 android/.gradle/
@@ -31,3 +32,10 @@ programs/
 Рогейн_Щукино_стартовый_протокол_загрузка.csv
 map.jpeg
 android/chip-parse/src/test/resources/field-64-error.txt
+информационные бюллютени/
+*.csv
+*.pdf
+*.xlsx
+testdata/
+.vscode/settings.json
+Данные стартов/

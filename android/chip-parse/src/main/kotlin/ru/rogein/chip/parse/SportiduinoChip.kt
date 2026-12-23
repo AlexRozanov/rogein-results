@@ -1,0 +1,52 @@
+package ru.rogein.chip.parse
+
+import java.time.Instant
+import java.time.ZoneId
+
+const val SPORTIDUINO_PAGE_SIZE = 4
+const val SPORTIDUINO_PAGE_CC = 3
+const val SPORTIDUINO_PAGE_INIT = 4
+const val SPORTIDUINO_PAGE_INIT_TIME = 5
+const val SPORTIDUINO_PAGE_START = 8
+const val SPORTIDUINO_MASTER_MARK = 0xFF
+const val SPORTIDUINO_CP_START = 240
+const val SPORTIDUINO_CP_FINISH = 245
+const val SPORTIDUINO_CP_CHECK = 248
+const val SPORTIDUINO_CP_CLEAR = 249
+const val SPORTIDUINO_MAX_CHIP_NUMBER = 65_535
+const val SPORTIDUINO_NTAG213_LAST_PAGE = 39
+const val SPORTIDUINO_NTAG215_LAST_PAGE = 129
+const val SPORTIDUINO_NTAG216_LAST_PAGE = 225
+
+/** Клубные старты считаем по Москве: на чипе Unix UTC, судье нужны местные часы. */
+val SPORTIDUINO_ZONE: ZoneId = ZoneId.of("Europe/Moscow")
+
+data class SportiduinoPunch(
+    val cp: Int,
+    val epochSecond: Long,
+) {
+    fun toPunch(zone: ZoneId = SPORTIDUINO_ZONE): Punch {
+        val local = Instant.ofEpochSecond(epochSecond).atZone(zone)
+        return Punch(
+            cp = cp,
+            hour = local.hour,
+            minute = local.minute,
+            second = local.second,
+        )
+    }
+}
+
+data class SportiduinoDump(
+    val uid: String,
+    val chipNumber: Int?,
+    val master: Boolean,
+    val firmwareVersion: Int?,
+    val clearedAtEpochSecond: Long?,
+    val punches: List<SportiduinoPunch>,
+    val complete: Boolean,
+    val lastUserPage: Int,
+    val pagesRead: Int,
+) {
+    fun scoringPunches(zone: ZoneId = SPORTIDUINO_ZONE): List<Punch> =
+        punches.map { it.toPunch(zone) }
+}

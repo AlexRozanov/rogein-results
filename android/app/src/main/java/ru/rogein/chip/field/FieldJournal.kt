@@ -235,9 +235,10 @@ class FieldJournal(
         course: String,
         courses: List<String>,
         eventSlug: String,
+        chipNumber: Int = 0,
     ): FieldOpEnvelope = append(
         type = FieldOpType.PERSON_UPSERT,
-        payloadJson = personUpsertPayloadJson(logicalId, name, gender, birthDate, course, courses),
+        payloadJson = personUpsertPayloadJson(logicalId, name, gender, birthDate, course, courses, chipNumber),
         eventSlug = eventSlug,
     )
 

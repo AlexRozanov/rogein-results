@@ -166,6 +166,7 @@ class FieldOpTest {
         assertEquals(12, upsert.logicalId)
         assertEquals("Иванов", upsert.name)
         assertEquals(listOf("D1", "D2"), upsert.courses)
+        assertEquals(12, upsert.chipNumber)
 
         val course = parsePersonCoursePayload(
             personCoursePayloadJson(12, "D2", listOf("D1", "D2")),

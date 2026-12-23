@@ -757,7 +757,7 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
             mutableStateOf(prompt.suggestedId?.toString().orEmpty())
         }
         val typed = identityNumber.toIntOrNull()
-        val known = typed != null && people.any { it.id == typed }
+        val known = typed != null && people.any { it.id == typed || it.chipNumber == typed }
         val punchNote = "${prompt.dump.punches.size} отметок прочитано."
         val reason = if (prompt.chipNumber == null) {
             "На чипе нет логического номера."

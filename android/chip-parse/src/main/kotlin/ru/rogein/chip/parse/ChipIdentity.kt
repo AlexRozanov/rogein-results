@@ -144,6 +144,13 @@ fun finishNeedsIdentityPrompt(logicalId: Int?, protocolIds: Collection<Int>): Bo
     return logicalId !in protocolIds
 }
 
+/** Стартовый номер по номеру чипа. Если чип никому не выдан — null. */
+fun startIdForChipNumber(chipNumber: Int?, people: List<Pair<Int, Int>>): Int? {
+    if (chipNumber == null || chipNumber <= 0) return null
+    val matches = people.filter { (startId, chip) -> resolvedChipNumber(startId, chip) == chipNumber }
+    return matches.singleOrNull()?.first
+}
+
 /** One assign_course correction, as scoring needs it. */
 data class AssignCourseCorrection(
     val logicalId: Int?,

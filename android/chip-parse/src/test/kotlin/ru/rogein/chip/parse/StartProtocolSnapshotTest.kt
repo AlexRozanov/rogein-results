@@ -36,6 +36,7 @@ class StartProtocolSnapshotTest {
         assertEquals(1, people.getJSONObject(0).getInt("teamId"))
         assertTrue(people.getJSONObject(1).getString("name").isEmpty())
         assertTrue(!JSONObject(json).has("slug"))
+        assertEquals(101, people.getJSONObject(0).getInt("chipNumber"))
     }
 
     @Test

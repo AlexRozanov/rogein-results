@@ -295,7 +295,8 @@ private fun EventSnapshot.toJson(): String {
                 .put("gender", person.gender)
                 .put("birthDate", person.birthDate)
                 .put("teamId", person.teamId)
-                .put("issuedUid", person.issuedUid),
+                .put("issuedUid", person.issuedUid)
+                .put("chipNumber", person.chipNumber),
         )
     }
     root.put("people", peopleJson)
@@ -396,6 +397,7 @@ private fun decodePayload(json: String): EventSnapshot {
             birthDate = obj.optString("birthDate"),
             teamId = obj.optInt("teamId"),
             issuedUid = obj.optString("issuedUid"),
+            chipNumber = obj.optInt("chipNumber"),
         )
     }
     val courses = jsonObjects(root.optJSONArray("courses")).map { obj ->
@@ -492,10 +494,20 @@ private fun EventSnapshot.toCsvFiles(): List<Pair<String, String>> {
             listOfNotNull(person.currentCourse.trim().takeIf { it.isNotEmpty() })
         }
         if (coursesForPerson.isEmpty()) {
-            protocolRows += ProtocolCsvRow(person.logicalId, person.name.ifBlank { "без ФИО" }, "")
+            protocolRows += ProtocolCsvRow(
+                person.logicalId,
+                person.name.ifBlank { "без ФИО" },
+                "",
+                person.chipNumber,
+            )
         } else {
             for (course in coursesForPerson) {
-                protocolRows += ProtocolCsvRow(person.logicalId, person.name.ifBlank { "без ФИО" }, course)
+                protocolRows += ProtocolCsvRow(
+                    person.logicalId,
+                    person.name.ifBlank { "без ФИО" },
+                    course,
+                    person.chipNumber,
+                )
             }
         }
     }

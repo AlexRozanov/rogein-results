@@ -11,6 +11,25 @@ class CsvImportTest {
         assertEquals(8, rows[0].id)
         assertEquals("Иванов Иван", rows[0].name)
         assertEquals("D1", rows[0].course)
+        assertEquals(8, rows[0].chipNumber)
+        assertEquals(9, rows[1].chipNumber)
+    }
+
+    @Test
+    fun protocolReadsChipNumberColumnAndKeepsBib() {
+        val rows = CsvImport.protocol("номер;ФИО;дистанция;номер чипа\n12;Иванов;D1;18428\n13;Петров;D1;\n")
+        assertEquals(12, rows[0].id)
+        assertEquals(18428, rows[0].chipNumber)
+        assertEquals(13, rows[1].id)
+        assertEquals(13, rows[1].chipNumber)
+    }
+
+    @Test
+    fun protocolRejectsDuplicateChipNumbers() {
+        val error = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException::class.java) {
+            CsvImport.protocol("номер;ФИО;дистанция;номер чипа\n12;Иванов;D1;100\n13;Петров;D1;100\n")
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(error.message!!.contains("100"))
     }
 
     @Test
@@ -58,6 +77,16 @@ class CsvImportTest {
         assertEquals("2ч", rows[1].format)
         assertEquals("женский", rows[1].gender)
         assertEquals("", rows[1].birth)
+        assertEquals(8, rows[0].chipNumber)
+    }
+
+    @Test
+    fun rogaineProtocolReadsChipNumberHeader() {
+        val rows = CsvImport.rogaineProtocol(
+            "номер;ФИО;формат;пол;дата_рождения;номер чипа\n8;Иванов Иван;4ч;мужской;01.01.1990;18428\n",
+        )
+        assertEquals(8, rows[0].id)
+        assertEquals(18428, rows[0].chipNumber)
     }
 
     @Test

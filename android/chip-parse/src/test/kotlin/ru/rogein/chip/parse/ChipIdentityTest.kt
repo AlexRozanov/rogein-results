@@ -196,6 +196,15 @@ class ChipIdentityTest {
     }
 
     @Test
+    fun startIdFollowsChipNumberWhenBibDiffers() {
+        val people = listOf(12 to 18428, 13 to 13)
+        assertEquals(12, startIdForChipNumber(18428, people))
+        assertEquals(13, startIdForChipNumber(13, people))
+        assertEquals(null, startIdForChipNumber(12, people))
+        assertEquals(null, startIdForChipNumber(null, people))
+    }
+
+    @Test
     fun assignedCourseFollowsQueueIdNotTheWholeBib() {
         val corrections = listOf(
             AssignCourseCorrection(10, fromCourse = "спринт", toCourse = "лес", queueId = "q-forest"),

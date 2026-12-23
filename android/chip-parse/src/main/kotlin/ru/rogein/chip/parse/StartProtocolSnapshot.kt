@@ -11,6 +11,7 @@ data class StartProtocolSnapshotPerson(
     val birthDate: String = "",
     val teamId: Int = 0,
     val origin: String = "",
+    val chipNumber: Int = 0,
 )
 
 fun buildStartProtocolSnapshotJson(
@@ -28,7 +29,8 @@ fun buildStartProtocolSnapshotJson(
                 .put("gender", person.gender)
                 .put("birthDate", person.birthDate)
                 .put("teamId", if (person.teamId > 0) person.teamId else JSONObject.NULL)
-                .put("origin", person.origin),
+                .put("origin", person.origin)
+                .put("chipNumber", resolvedChipNumber(person.id, person.chipNumber)),
         )
     }
     val root = JSONObject().put("people", array)

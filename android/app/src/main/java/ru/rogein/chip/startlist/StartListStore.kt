@@ -65,6 +65,14 @@ class StartListStore(
 
     suspend fun person(id: Int): StartPerson? = dao.person(id)?.toPerson()
 
+    suspend fun personByChipNumber(chipNumber: Int): StartPerson? {
+        if (chipNumber <= 0) return null
+        val matches = dao.listPeople().filter {
+            ru.rogein.chip.parse.resolvedChipNumber(it.logicalId, it.chipNumber) == chipNumber
+        }
+        return matches.singleOrNull()?.toPerson()
+    }
+
     suspend fun peopleNow(): List<StartPerson> = dao.listPeople().map { it.toPerson() }
 
     suspend fun coursesNow(): List<StartCourse> = dao.listCourses().map { it.toStartCourse() }
@@ -324,10 +332,20 @@ class StartListStore(
                     birthDate = savedBirth,
                     teamId = if (person.teamId > 0) person.teamId else local?.teamId ?: 0,
                     issuedUid = local?.issuedUid.orEmpty(),
+                    chipNumber = chipFor(person.id, person.chipNumber, local),
                 ),
             )
-            rememberPersonUpsert(person.id, savedName, savedGender, savedBirth, current, courses)
+            rememberPersonUpsert(
+                person.id,
+                savedName,
+                savedGender,
+                savedBirth,
+                current,
+                courses,
+                chipFor(person.id, person.chipNumber, local),
+            )
         }
+        requireStoredChipNumbersUnique()
         dao.upsertMeta(
             StartMetaEntity(
                 revision = pack.revision,
@@ -410,12 +428,14 @@ class StartListStore(
                     birthDate = birth,
                     teamId = existing?.teamId ?: 0,
                     issuedUid = existing?.issuedUid.orEmpty(),
+                    chipNumber = chipFor(row.id, row.chipNumber, existing),
                 ),
             )
-            rememberPersonUpsert(row.id, row.name, gender, birth, current, courses)
+            rememberPersonUpsert(row.id, row.name, gender, birth, current, courses, chipFor(row.id, row.chipNumber, existing))
             importedIds += row.id
             imported += 1
         }
+        requireStoredChipNumbersUnique()
         if (reset) {
             for (id in previousIds) {
                 if (id !in importedIds) rememberPersonDelete(id)
@@ -476,12 +496,14 @@ class StartListStore(
                     birthDate = birth,
                     teamId = existing?.teamId ?: 0,
                     issuedUid = existing?.issuedUid.orEmpty(),
+                    chipNumber = chipFor(row.id, row.chipNumber, existing),
                 ),
             )
-            rememberPersonUpsert(row.id, row.name, gender, birth, current, courses)
+            rememberPersonUpsert(row.id, row.name, gender, birth, current, courses, chipFor(row.id, row.chipNumber, existing))
             importedIds += row.id
             imported += 1
         }
+        requireStoredChipNumbersUnique()
         if (reset) {
             for (id in previousIds) {
                 if (id !in importedIds) rememberPersonDelete(id)
@@ -806,9 +828,10 @@ class StartListStore(
                 birthDate = savedBirth,
                 teamId = existing?.teamId ?: 0,
                 issuedUid = existing?.issuedUid.orEmpty(),
+                chipNumber = chipFor(id, 0, existing),
             ),
         )
-        rememberPersonUpsert(id, savedName, savedGender, savedBirth, savedCourse, courses)
+        rememberPersonUpsert(id, savedName, savedGender, savedBirth, savedCourse, courses, chipFor(id, 0, existing))
     }
 
     suspend fun joinTeam(id: Int, otherId: Int): Int {
@@ -928,6 +951,7 @@ class StartListStore(
                 birthDate = person.birthDate,
                 teamId = person.teamId,
                 origin = person.origin,
+                chipNumber = ru.rogein.chip.parse.resolvedChipNumber(person.logicalId, person.chipNumber),
             )
         }
         return buildStartProtocolSnapshotJson(people, slug = eventSlug())
@@ -990,6 +1014,7 @@ class StartListStore(
         birthDate: String,
         course: String,
         courses: List<String>,
+        chipNumber: Int = 0,
     ) {
         val existing = dao.person(logicalId)
         val union = linkedSetOf<String>()
@@ -1011,6 +1036,7 @@ class StartListStore(
                 birthDate = birthDate.trim().ifBlank { existing?.birthDate.orEmpty() },
                 teamId = existing?.teamId ?: 0,
                 issuedUid = existing?.issuedUid.orEmpty(),
+                chipNumber = chipFor(logicalId, chipNumber, existing),
             ),
         )
         syncFinishPersonName(logicalId, savedName)
@@ -1048,6 +1074,7 @@ class StartListStore(
         birthDate: String,
         course: String,
         courses: List<String>,
+        chipNumber: Int = 0,
     ) {
         syncFinishPersonName(logicalId, name)
         val journal = fieldJournal ?: return
@@ -1060,8 +1087,23 @@ class StartListStore(
                 course = course,
                 courses = courses,
                 eventSlug = eventSlug(),
+                chipNumber = chipNumber,
             )
         }
+    }
+
+    private fun chipFor(startId: Int, requested: Int, existing: StartPersonEntity?): Int {
+        return when {
+            requested > 0 -> requested
+            existing != null && existing.chipNumber > 0 -> existing.chipNumber
+            else -> startId
+        }
+    }
+
+    private suspend fun requireStoredChipNumbersUnique() {
+        ru.rogein.chip.parse.requireUniqueChipNumbers(
+            dao.listPeople().map { it.logicalId to it.chipNumber },
+        )
     }
 
     private suspend fun rememberPersonCourse(
@@ -1323,6 +1365,7 @@ private fun StartPersonEntity.toPerson(): StartPerson {
         birthDate = birthDate,
         teamId = teamId,
         issuedUid = issuedUid,
+        chipNumber = ru.rogein.chip.parse.resolvedChipNumber(logicalId, chipNumber),
     )
 }
 

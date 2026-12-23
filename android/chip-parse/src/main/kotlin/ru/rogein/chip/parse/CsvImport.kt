@@ -4,6 +4,7 @@ data class ProtocolCsvRow(
     val id: Int,
     val name: String,
     val course: String,
+    val chipNumber: Int = 0,
 )
 
 data class RogaineProtocolCsvRow(
@@ -12,6 +13,7 @@ data class RogaineProtocolCsvRow(
     val format: String,
     val gender: String,
     val birth: String,
+    val chipNumber: Int = 0,
 )
 
 data class CourseCsvRow(
@@ -63,19 +65,34 @@ object CsvImport {
         if (lines.isEmpty()) error("Файл стартового протокола пуст")
         val delimiter = detectDelimiter(lines.first())
         val rows = ArrayList<ProtocolCsvRow>()
+        var chipCol: Int? = null
         for ((index, line) in lines.withIndex()) {
             val cols = split(line, delimiter)
             if (cols.all { it.isBlank() }) continue
             val first = cols.getOrElse(0) { "" }.trim()
-            if (index == 0 && first.matches(Regex("(?i)номер|id|номер чипа|chip"))) continue
+            if (index == 0 && first.matches(Regex("(?i)номер|id|номер чипа|chip"))) {
+                chipCol = cols.indexOfFirst { isChipNumberHeader(it) }.takeIf { it >= 0 }
+                continue
+            }
             val id = first.toIntOrNull() ?: error("Строка ${index + 1}: некорректный номер «$first»")
             if (id <= 0) error("Строка ${index + 1}: номер должен быть > 0")
             val name = cols.getOrElse(1) { "" }.trim()
             if (name.isEmpty()) error("Строка ${index + 1}: не указано ФИО")
             val course = cols.getOrElse(2) { "" }.trim()
-            rows += ProtocolCsvRow(id, name, course)
+            val chipRaw = when {
+                chipCol != null -> cols.getOrElse(chipCol) { "" }
+                cols.size == 4 -> cols.getOrElse(3) { "" }
+                else -> ""
+            }
+            rows += ProtocolCsvRow(
+                id,
+                name,
+                course,
+                parseChipNumberCell(chipRaw, index + 1) ?: id,
+            )
         }
         if (rows.isEmpty()) error("В файле нет участников")
+        requireUniqueChipNumbers(rows.map { it.id to it.chipNumber })
         return rows
     }
 
@@ -84,24 +101,35 @@ object CsvImport {
         if (lines.isEmpty()) error("Файл стартового протокола пуст")
         val delimiter = detectDelimiter(lines.first())
         val rows = ArrayList<RogaineProtocolCsvRow>()
+        var chipCol: Int? = null
         for ((index, line) in lines.withIndex()) {
             val cols = split(line, delimiter)
             if (cols.all { it.isBlank() }) continue
             val first = cols.getOrElse(0) { "" }.trim()
-            if (index == 0 && first.matches(Regex("(?i)номер|id|номер чипа|chip"))) continue
+            if (index == 0 && first.matches(Regex("(?i)номер|id|номер чипа|chip"))) {
+                chipCol = cols.indexOfFirst { isChipNumberHeader(it) }.takeIf { it >= 0 }
+                continue
+            }
             val id = first.toIntOrNull() ?: error("Строка ${index + 1}: некорректный номер «$first»")
             if (id <= 0) error("Строка ${index + 1}: номер должен быть > 0")
             val name = cols.getOrElse(1) { "" }.trim()
             if (name.isEmpty()) error("Строка ${index + 1}: не указано ФИО")
+            val chipRaw = when {
+                chipCol != null -> cols.getOrElse(chipCol) { "" }
+                cols.size >= 6 -> cols.getOrElse(5) { "" }
+                else -> ""
+            }
             rows += RogaineProtocolCsvRow(
                 id = id,
                 name = name,
                 format = cols.getOrElse(2) { "" }.trim(),
                 gender = cols.getOrElse(3) { "" }.trim(),
                 birth = cols.getOrElse(4) { "" }.trim(),
+                chipNumber = parseChipNumberCell(chipRaw, index + 1) ?: id,
             )
         }
         if (rows.isEmpty()) error("В файле нет участников")
+        requireUniqueChipNumbers(rows.map { it.id to it.chipNumber })
         return rows
     }
 

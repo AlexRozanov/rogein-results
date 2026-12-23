@@ -31,6 +31,7 @@ data class StartPackPersonFile(
     val name: String,
     val courses: List<String>,
     val currentCourse: String,
+    val chipNumber: Int = 0,
 )
 
 fun parseStartPackJson(text: String): StartPackFile {
@@ -72,11 +73,17 @@ fun parseStartPackJson(text: String): StartPackFile {
             value.toString().trim().takeIf { it.isNotEmpty() }
         }
         val current = obj.optString("currentCourse").trim()
+        val chipNumber = when {
+            obj.has("chipNumber") && !obj.isNull("chipNumber") -> obj.optInt("chipNumber", 0)
+            obj.has("chip_number") && !obj.isNull("chip_number") -> obj.optInt("chip_number", 0)
+            else -> 0
+        }
         StartPackPersonFile(
             id = id,
             name = name,
             courses = if (courseNames.isEmpty() && current.isNotEmpty()) listOf(current) else courseNames,
             currentCourse = current,
+            chipNumber = resolvedChipNumber(id, chipNumber),
         )
     }
     val controlPositionsMm = LinkedHashMap<Int, Pair<Double, Double>>()

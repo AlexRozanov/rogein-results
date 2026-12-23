@@ -21,6 +21,7 @@ type StartProtocolRow = {
   team_size: number;
   teammates: string;
   has_result: boolean;
+  chip_number?: number | null;
   is_incomplete: boolean;
   missing_format: boolean;
   courses?: string[];
@@ -972,6 +973,7 @@ async function deleteFormat(formatId: number, name: string, usageCount: number) 
             <th class="sortable-col" @click="onSortChanged('participant_id')">
               Номер{{ sortMark("participant_id") }}
             </th>
+            <th>Чип</th>
             <th class="sortable-col" @click="onSortChanged('name')">Имя{{ sortMark("name") }}</th>
             <th class="sortable-col" @click="onSortChanged('format_name')">
               {{ props.isOrient ? "Дистанция" : "Формат" }}{{ sortMark("format_name") }}
@@ -1006,7 +1008,7 @@ async function deleteFormat(formatId: number, name: string, usageCount: number) 
         </thead>
         <tbody>
           <tr v-if="!rows.length">
-            <td :colspan="props.isOrient ? 6 : 10">Стартовый протокол пуст</td>
+            <td :colspan="props.isOrient ? 7 : 11">Стартовый протокол пуст</td>
           </tr>
           <tr
             v-for="(row, rowIndex) in rows"
@@ -1038,6 +1040,7 @@ async function deleteFormat(formatId: number, name: string, usageCount: number) 
               </span>
             </td>
             <td>{{ row.participant_id }}</td>
+            <td>{{ row.chip_number || row.participant_id }}</td>
             <td>
               <input
                 v-if="isEditingRow(row.id)"

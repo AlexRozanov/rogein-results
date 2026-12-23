@@ -1,0 +1,29 @@
+{
+  "revision": 1,
+  "sport": "orient",
+  "slug": "orient-demo",
+  "courses": [
+    {
+      "name": "D1",
+      "controls": [31, 32, 33]
+    },
+    {
+      "name": "D2",
+      "controls": [41, 42]
+    }
+  ],
+  "people": [
+    {
+      "id": 8,
+      "name": "Иванов Иван",
+      "courses": ["D1"],
+      "currentCourse": "D1"
+    },
+    {
+      "id": 12,
+      "name": "Петров Пётр",
+      "courses": ["D1", "D2"],
+      "currentCourse": "D2"
+    }
+  ]
+}

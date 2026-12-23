@@ -1777,7 +1777,7 @@ class ChipQueueViewModel(
             signalError()
             return
         }
-        val person = dump.logicalId?.let { repository.startList.person(it) }
+        val person = dump.logicalId?.let { repository.startList.personByChipNumber(it) }
         val course = person?.currentCourse.orEmpty()
         val rawHex = rawBlocksToHex(blocks)
         val personName = person?.name.orEmpty()
@@ -1819,8 +1819,8 @@ class ChipQueueViewModel(
     }
 
     private suspend fun continueFinishAfterDump(dump: ChipDump, rawHex: String) {
-        val protocolIds = repository.startList.peopleNow().map { it.id }
-        if (finishNeedsIdentityPrompt(dump.logicalId, protocolIds)) {
+        val chipNumbers = repository.startList.peopleNow().map { it.chipNumber }
+        if (finishNeedsIdentityPrompt(dump.logicalId, chipNumbers)) {
             val hint = suggestedPersonByUid(dump.uid)
             _finishIdentityPrompt.value = FinishIdentityPrompt(
                 dump = dump,
@@ -1838,9 +1838,9 @@ class ChipQueueViewModel(
             signalError()
             return
         }
-        val person = dump.logicalId?.let { repository.startList.person(it) }
+        val person = dump.logicalId?.let { repository.startList.personByChipNumber(it) }
         commitFinishRead(
-            dump,
+            dump.copy(logicalId = person?.id),
             rawHex,
             person?.name.orEmpty(),
             person?.currentCourse.orEmpty(),
@@ -1850,19 +1850,19 @@ class ChipQueueViewModel(
     fun confirmFinishIdentity(typed: String) {
         val pending = _finishIdentityPrompt.value ?: return
         val id = typed.toIntOrNull()
-        if (id == null || id !in 1..MAX_LOGICAL_ID) {
+        if (id == null || id <= 0) {
             _status.value = "Укажите номер из стартового протокола."
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val person = repository.startList.person(id)
+            val person = repository.startList.personByChipNumber(id) ?: repository.startList.person(id)
             if (person == null) {
                 _status.value = "№ $id нет в стартовом протоколе."
                 return@launch
             }
             _finishIdentityPrompt.value = null
             commitFinishRead(
-                pending.dump.copy(logicalId = id),
+                pending.dump.copy(logicalId = person.id),
                 pending.rawHex,
                 person.name,
                 person.currentCourse,

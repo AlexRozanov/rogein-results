@@ -47,6 +47,7 @@ data class StartPersonEntity(
     val birthDate: String = "",
     val teamId: Int = 0,
     val issuedUid: String = "",
+    val chipNumber: Int = 0,
 )
 
 @Entity(tableName = "start_courses")
@@ -165,6 +166,9 @@ interface StartListDao {
     @Query("SELECT * FROM start_people WHERE logicalId = :id LIMIT 1")
     suspend fun person(id: Int): StartPersonEntity?
 
+    @Query("SELECT * FROM start_people WHERE chipNumber = :chip LIMIT 2")
+    suspend fun peopleByChipNumber(chip: Int): List<StartPersonEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPerson(person: StartPersonEntity)
 
@@ -239,7 +243,7 @@ interface StartArchiveDao {
         FieldOpEntity::class,
         FieldMetaEntity::class,
     ],
-    version = 13,
+    version = 14,
 )
 abstract class ChipQueueDatabase : RoomDatabase() {
     abstract fun dao(): ChipQueueDao
@@ -400,6 +404,13 @@ abstract class ChipQueueDatabase : RoomDatabase() {
                 db.execSQL(
                     "ALTER TABLE start_courses ADD COLUMN randomOrderJson TEXT NOT NULL DEFAULT '[]'",
                 )
+            }
+        }
+
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE start_people ADD COLUMN chipNumber INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE start_people SET chipNumber = logicalId WHERE chipNumber = 0")
             }
         }
 

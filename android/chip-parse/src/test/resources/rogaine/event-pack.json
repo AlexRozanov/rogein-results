@@ -1,0 +1,76 @@
+{
+  "revision": 1,
+  "sport": "rogaine",
+  "slug": "rogaine-demo",
+  "title": "Тестовый рогейн",
+  "settings": {
+    "controlMinutes": 240,
+    "penaltyPerMinute": 1,
+    "dqMinutes": 15,
+    "startCp": 241,
+    "finishCp": 240,
+    "startMode": "station",
+    "competitionDate": "2026-08-02",
+    "competitionStartTime": "10:00:00"
+  },
+  "formats": [
+    {
+      "name": "4ч",
+      "controlMinutes": 240,
+      "penaltyPerMinute": 1,
+      "dqMinutes": 15,
+      "finishCp": 240,
+      "competitionStartTime": "10:00:00",
+      "controls": [31]
+    }
+  ],
+  "awardGroups": [
+    {
+      "name": "МО",
+      "genderMode": "male",
+      "minAge": 18,
+      "sortOrder": 0,
+      "formatNames": ["4ч"]
+    }
+  ],
+  "people": [
+    {
+      "id": 8,
+      "name": "Иванов Иван",
+      "format": "4ч",
+      "gender": "мужской",
+      "birthDate": "1990-01-01",
+      "team": ""
+    }
+  ],
+  "legends": [
+    {
+      "cp": 31,
+      "name": "Камень",
+      "type": "обычный",
+      "mapX": 0.4,
+      "mapY": 0.5
+    }
+  ],
+  "exclusions": [
+    {
+      "course": "4ч",
+      "fromCp": 31,
+      "toCp": 32,
+      "maxLegSeconds": 600
+    }
+  ],
+  "mapPoints": [
+    {
+      "kind": "start",
+      "cp": 241,
+      "name": "Старт",
+      "mapX": 0.1,
+      "mapY": 0.2
+    }
+  ],
+  "metersPerPixel": 1.5,
+  "mapWidth": 2000,
+  "mapHeight": 1500,
+  "mapFileName": "map.jpg"
+}

@@ -19,9 +19,27 @@ class OrientPackFixturesTest {
         assertEquals("Иванов Иван", pack.people[0].name)
         assertEquals(listOf("D1"), pack.people[0].courses)
         assertEquals("D1", pack.people[0].currentCourse)
+        assertEquals(8, pack.people[0].chipNumber)
         assertEquals(12, pack.people[1].id)
+        assertEquals(12, pack.people[1].chipNumber)
         assertEquals(listOf("D1", "D2"), pack.people[1].courses)
         assertEquals("D2", pack.people[1].currentCourse)
+    }
+
+    @Test
+    fun startPackKeepsChipNumberWhenItDiffersFromBib() {
+        val pack = parseStartPackJson(
+            """
+            {
+              "revision": 1,
+              "sport": "orient",
+              "courses": [],
+              "people": [{"id": 12, "name": "Иванов", "courses": ["D1"], "currentCourse": "D1", "chipNumber": 18428}]
+            }
+            """.trimIndent(),
+        )
+        assertEquals(12, pack.people[0].id)
+        assertEquals(18428, pack.people[0].chipNumber)
     }
 
     @Test
