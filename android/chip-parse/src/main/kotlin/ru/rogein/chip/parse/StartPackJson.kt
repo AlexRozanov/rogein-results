@@ -15,6 +15,10 @@ data class StartPackFile(
     val exclusions: List<EventPackExclusionFile>? = null,
     /** null = поле отсутствует — список штрафных минут на телефоне не трогаем. */
     val cpPenaltyMinutes: List<Int>? = null,
+    /** Старый пакет без поля читается как SFR. */
+    val punchingSystem: String = PUNCH_SFR,
+    val startCp: Int? = null,
+    val finishCp: Int? = null,
 )
 
 data class StartPackCourseFile(
@@ -147,6 +151,25 @@ fun parseStartPackJson(text: String): StartPackFile {
             )
         } else {
             null
+        },
+        punchingSystem = normalizePunchingSystem(
+            when {
+                root.has("punchingSystem") && !root.isNull("punchingSystem") ->
+                    root.optString("punchingSystem")
+                root.has("punching_system") && !root.isNull("punching_system") ->
+                    root.optString("punching_system")
+                else -> PUNCH_SFR
+            },
+        ),
+        startCp = when {
+            root.has("startCp") && !root.isNull("startCp") -> root.optInt("startCp").takeIf { it > 0 }
+            root.has("start_cp") && !root.isNull("start_cp") -> root.optInt("start_cp").takeIf { it > 0 }
+            else -> null
+        },
+        finishCp = when {
+            root.has("finishCp") && !root.isNull("finishCp") -> root.optInt("finishCp").takeIf { it > 0 }
+            root.has("finish_cp") && !root.isNull("finish_cp") -> root.optInt("finish_cp").takeIf { it > 0 }
+            else -> null
         },
     )
 }

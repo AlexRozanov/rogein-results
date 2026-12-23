@@ -19,13 +19,17 @@ export type AddToStartProtocolDraft = {
   birth_date_raw?: string | null;
 };
 
-const props = defineProps<{
-  open: boolean;
-  busy?: boolean;
-  title?: string;
-  isOrient?: boolean;
-  initial?: AddToStartProtocolDraft | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    busy?: boolean;
+    title?: string;
+    isOrient?: boolean;
+    isSfr?: boolean;
+    initial?: AddToStartProtocolDraft | null;
+  }>(),
+  { isSfr: true },
+);
 
 const emit = defineEmits<{
   close: [];
@@ -136,7 +140,7 @@ async function save() {
       gender: props.isOrient ? null : gender.value,
       birthDateRaw: props.isOrient ? null : isoDateToRu(birthDateIso.value) || null,
       courseName: props.isOrient ? courseName.value.trim() : null,
-      chipNumber: chipNumber.value.trim() ? Number(chipNumber.value.trim()) : null,
+      chipNumber: props.isSfr ? null : chipNumber.value.trim() ? Number(chipNumber.value.trim()) : null,
     });
     await invoke("recalculate_results");
     emit("status", `Участник «${personName}» (#${pid}) добавлен в стартовый протокол.`);
@@ -196,7 +200,7 @@ async function save() {
             @keyup.enter="save"
           />
         </label>
-        <label>
+        <label v-if="!isSfr">
           Номер чипа:
           <input
             v-model="chipNumber"

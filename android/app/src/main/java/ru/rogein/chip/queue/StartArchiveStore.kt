@@ -9,6 +9,10 @@ import ru.rogein.chip.parse.CP_FINISH
 import ru.rogein.chip.parse.CP_START
 import ru.rogein.chip.parse.SPORT_ORIENT
 import ru.rogein.chip.parse.normalizeSportKind
+import ru.rogein.chip.parse.PUNCH_SFR
+import ru.rogein.chip.parse.defaultFinishCp
+import ru.rogein.chip.parse.defaultStartCp
+import ru.rogein.chip.parse.normalizePunchingSystem
 import ru.rogein.chip.parse.sportKindLabel
 import ru.rogein.chip.parse.CourseCsvRow
 import ru.rogein.chip.parse.CsvExport
@@ -191,9 +195,10 @@ class StartArchiveStore(
 
     private suspend fun workingSnapshot(): EventSnapshot {
         val map = event.listSettings().associate { it.key to it.value }
+        val punchingSystem = normalizePunchingSystem(map["punching_system"])
         return EventSnapshot(
-            startCp = map["start_cp"]?.toIntOrNull() ?: CP_START,
-            finishCp = map["finish_cp"]?.toIntOrNull() ?: CP_FINISH,
+            startCp = map["start_cp"]?.toIntOrNull() ?: defaultStartCp(punchingSystem),
+            finishCp = map["finish_cp"]?.toIntOrNull() ?: defaultFinishCp(punchingSystem),
             controlMinutes = map["control_minutes"]?.toIntOrNull() ?: 120,
             competitionDate = map["competition_date"].orEmpty().ifBlank { LocalDate.now().toString() },
             slug = map["slug"].orEmpty(),
@@ -201,6 +206,7 @@ class StartArchiveStore(
             liveNote = map["live_note"].orEmpty(),
             livePending = map["live_pending"] == "1",
             sportKind = normalizeSportKind(map["sport_kind"]),
+            punchingSystem = punchingSystem,
             people = startList.listPeople(),
             courses = startList.listCourses(),
             meta = startList.meta(),
@@ -223,6 +229,7 @@ class StartArchiveStore(
         event.upsertSetting(SettingEntity("live_note", snap.liveNote))
         event.upsertSetting(SettingEntity("live_pending", if (snap.livePending) "1" else "0"))
         event.upsertSetting(SettingEntity("sport_kind", snap.sportKind))
+        event.upsertSetting(SettingEntity("punching_system", snap.punchingSystem))
         for (person in snap.people) startList.upsertPerson(person)
         for (course in snap.courses) startList.upsertCourse(course)
         snap.meta?.let { startList.upsertMeta(it) }
@@ -257,6 +264,7 @@ private data class EventSnapshot(
     val liveNote: String,
     val livePending: Boolean,
     val sportKind: String,
+    val punchingSystem: String = PUNCH_SFR,
     val people: List<StartPersonEntity>,
     val courses: List<StartCourseEntity>,
     val meta: StartMetaEntity?,
@@ -278,7 +286,8 @@ private fun EventSnapshot.toJson(): String {
             .put("title", title)
             .put("liveNote", liveNote)
             .put("livePending", livePending)
-            .put("sportKind", sportKind),
+            .put("sportKind", sportKind)
+            .put("punchingSystem", punchingSystem),
     )
     val peopleJson = JSONArray()
     for (person in people) {
@@ -373,6 +382,7 @@ private fun decodePayload(json: String): EventSnapshot {
             liveNote = "",
             livePending = false,
             sportKind = SPORT_ORIENT,
+            punchingSystem = PUNCH_SFR,
             people = emptyList(),
             courses = emptyList(),
             meta = null,
@@ -447,9 +457,10 @@ private fun decodePayload(json: String): EventSnapshot {
             maxLegSeconds = if (obj.isNull("maxLegSeconds")) null else obj.optInt("maxLegSeconds"),
         )
     }
+    val punchingSystem = normalizePunchingSystem(settings.optString("punchingSystem"))
     return EventSnapshot(
-        startCp = settings.optInt("startCp", CP_START),
-        finishCp = settings.optInt("finishCp", CP_FINISH),
+        startCp = settings.optInt("startCp", defaultStartCp(punchingSystem)),
+        finishCp = settings.optInt("finishCp", defaultFinishCp(punchingSystem)),
         controlMinutes = settings.optInt("controlMinutes", 120),
         competitionDate = settings.optString("competitionDate").ifBlank { LocalDate.now().toString() },
         slug = settings.optString("slug"),
@@ -457,6 +468,7 @@ private fun decodePayload(json: String): EventSnapshot {
         liveNote = settings.optString("liveNote"),
         livePending = settings.optBoolean("livePending"),
         sportKind = normalizeSportKind(settings.optString("sportKind")),
+        punchingSystem = punchingSystem,
         people = people,
         courses = courses,
         meta = meta,

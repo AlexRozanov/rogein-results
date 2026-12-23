@@ -138,6 +138,14 @@ import ru.rogein.chip.parse.CP_CLEAR
 import ru.rogein.chip.parse.CP_FINISH
 import ru.rogein.chip.parse.OrientMark
 import ru.rogein.chip.parse.CP_START
+import ru.rogein.chip.parse.PUNCH_SFR
+import ru.rogein.chip.parse.PUNCH_SPORTIDUINO
+import ru.rogein.chip.parse.isSportiduinoPunching
+import ru.rogein.chip.parse.resolvedChipNumber
+import ru.rogein.chip.parse.defaultFinishCp
+import ru.rogein.chip.parse.defaultStartCp
+import ru.rogein.chip.parse.normalizePunchingSystem
+import ru.rogein.chip.parse.stationsAfterSystemChange
 import ru.rogein.chip.parse.STATUS_DNS
 import ru.rogein.chip.parse.STATUS_DNF
 import ru.rogein.chip.parse.isDnfUid
@@ -267,9 +275,12 @@ internal fun PersonProtocolLine(
     gloveTarget: Boolean = false,
     showTeamBrace: Boolean = false,
     teamPos: TeamGroupPos = TeamGroupPos.None,
+    showChip: Boolean = false,
 ) {
     val courseMark = person.currentCourse.ifBlank { emptyCourseLabel }
     val teamMark = person.teamLabel
+    val chip = resolvedChipNumber(person.id, person.chipNumber)
+    val chipDiffers = showChip && chip != person.id
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -289,14 +300,27 @@ internal fun PersonProtocolLine(
             if (showTeamBrace) {
                 TeamBrace(teamPos, Modifier.fillMaxHeight())
             }
+            Column(
+                modifier = Modifier.width(if (gloveTarget || chipDiffers) 56.dp else 44.dp),
+                horizontalAlignment = Alignment.End,
+            ) {
             Text(
                 person.id.toString(),
-                modifier = Modifier.width(if (gloveTarget) 56.dp else 44.dp),
                 textAlign = TextAlign.End,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 style = if (gloveTarget) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
             )
+            if (chipDiffers) {
+                Text(
+                    chip.toString(),
+                    color = Muted,
+                    textAlign = TextAlign.End,
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            }
             Text(
                 buildString {
                     append(person.displayName.ifBlank { "—" })
@@ -793,16 +817,19 @@ fun ProtocolScreen(
     selected: StartPerson?,
     addingNew: Boolean,
     newNumber: String,
+    newChipNumber: String = "",
     newName: String,
     newCourse: String,
     newGender: String = "",
     newBirth: String = "",
     newTeamWith: String = "",
+    punchingSystem: String = PUNCH_SFR,
     onQuery: (String) -> Unit,
     onSelect: (Int) -> Unit,
     onNew: () -> Unit,
     onClearSelection: () -> Unit,
     onNewNumber: (String) -> Unit,
+    onNewChipNumber: (String) -> Unit = {},
     onNewName: (String) -> Unit,
     onNewCourse: (String) -> Unit,
     onNewGender: (String) -> Unit = {},
@@ -890,6 +917,7 @@ fun ProtocolScreen(
         val nameHit = q.isEmpty() ||
             person.name.lowercase().replace('ё', 'е').contains(q) ||
             person.id.toString().contains(q) ||
+            resolvedChipNumber(person.id, person.chipNumber).toString().contains(q) ||
             (person.teamId > 0 && (person.teamLabel.lowercase().contains(q) || person.teamId.toString() == q))
         if (!nameHit) return@filter false
         val status = personProtocolStatus(
@@ -903,6 +931,7 @@ fun ProtocolScreen(
         else sortByChipKeepingTeams(rows, { it.id }, { it.teamId })
     }
     val rogaine = isRogaine(sportKind)
+    val sportiduino = isSportiduinoPunching(punchingSystem)
     val unknownCourses = people.map { it.currentCourse }.filter { name ->
         name.isNotBlank() && courses.none { it.name.equals(name, true) }
     }.distinct()
@@ -930,6 +959,7 @@ fun ProtocolScreen(
                 people = people,
                 courses = courses,
                 newNumber = newNumber,
+                newChipNumber = newChipNumber,
                 newName = newName,
                 newCourse = newCourse,
                 newGender = newGender,
@@ -938,7 +968,9 @@ fun ProtocolScreen(
                 competitionDate = competitionDate,
                 awardGroups = awardGroups,
                 rogaine = rogaine,
+                sportiduino = sportiduino,
                 onNewNumber = onNewNumber,
+                onNewChipNumber = onNewChipNumber,
                 onNewName = onNewName,
                 onNewCourse = onNewCourse,
                 onNewGender = onNewGender,
@@ -1158,7 +1190,7 @@ fun ProtocolScreen(
                 placeholder = {
                     Text(
                         if (pane == ProtocolPane.People) {
-                            "Номер или фамилия"
+                            if (sportiduino) "Номер, чип или фамилия" else "Номер или фамилия"
                         } else if (pane == ProtocolPane.Cps) {
                             "номер, легенда или тип"
                         } else if (pane == ProtocolPane.Groups) {
@@ -1236,6 +1268,7 @@ fun ProtocolScreen(
                         emptyCourseLabel = if (rogaine) "без формата" else "без дистанции",
                         showTeamBrace = rogaine,
                         teamPos = if (rogaine) teamGroupPosAt(teamIds, index) else TeamGroupPos.None,
+                        showChip = sportiduino,
                     )
                 }
             }
@@ -1454,6 +1487,7 @@ private fun ProtocolPersonEditor(
     people: List<StartPerson>,
     courses: List<StartCourse>,
     newNumber: String,
+    newChipNumber: String,
     newName: String,
     newCourse: String,
     newGender: String,
@@ -1462,7 +1496,9 @@ private fun ProtocolPersonEditor(
     competitionDate: String,
     awardGroups: List<AwardGroupView>,
     rogaine: Boolean,
+    sportiduino: Boolean,
     onNewNumber: (String) -> Unit,
+    onNewChipNumber: (String) -> Unit,
     onNewName: (String) -> Unit,
     onNewCourse: (String) -> Unit,
     onNewGender: (String) -> Unit,
@@ -1517,7 +1553,7 @@ private fun ProtocolPersonEditor(
                     onValueChange = onNewNumber,
                     enabled = addingNew,
                     singleLine = true,
-                    label = { Text("Номер") },
+                    label = { Text(if (sportiduino) "Старт" else "Номер") },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Next,
@@ -1534,6 +1570,20 @@ private fun ProtocolPersonEditor(
                     modifier = Modifier
                         .weight(0.65f)
                         .focusRequester(nameFocus),
+                )
+            }
+            if (sportiduino) {
+                OutlinedTextField(
+                    value = newChipNumber,
+                    onValueChange = onNewChipNumber,
+                    singleLine = true,
+                    label = { Text("Номер чипа") },
+                    placeholder = { Text("Если пусто — как стартовый номер") },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             CourseChoice(
@@ -4357,7 +4407,7 @@ fun RemovedCpsScreen(
     }
     val removedNums = EventStore.removedCps(corrections)
     val available = courses.flatMap { it.controls }.distinct().sorted()
-        .filter { it !in removedNums && it != CP_START && it != CP_FINISH }
+        .filter { it !in removedNums && it != startCp && it != finishCp }
     var selected by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(available) {
         if (selected != null && selected !in available) selected = null
@@ -4916,6 +4966,9 @@ fun EventSettingsScreen(
     val rogaine = isRogaine(settings.sportKind)
     val marking = isMarking(settings.sportKind)
     var title by remember(settings.title) { mutableStateOf(settings.title) }
+    var punchingSystem by remember(settings.punchingSystem) {
+        mutableStateOf(normalizePunchingSystem(settings.punchingSystem))
+    }
     var startCp by remember(settings.startCp) { mutableStateOf(settings.startCp.takeIf { it > 0 }?.toString().orEmpty()) }
     var finishCp by remember(settings.finishCp) { mutableStateOf(settings.finishCp.toString()) }
     var minutes by remember(settings.controlMinutes) { mutableStateOf(settings.controlMinutes.toString()) }
@@ -5032,6 +5085,29 @@ fun EventSettingsScreen(
             label = { Text("Название старта") },
             modifier = Modifier.fillMaxWidth(),
         )
+        Text("Система отметки", style = MaterialTheme.typography.labelLarge)
+        PunchingSystemRow(
+            selected = punchingSystem,
+            onSelect = { next ->
+                val swapped = stationsAfterSystemChange(
+                    punchingSystem,
+                    next,
+                    startCp.toIntOrNull() ?: 0,
+                    finishCp.toIntOrNull() ?: 0,
+                )
+                punchingSystem = normalizePunchingSystem(next)
+                startCp = swapped.first.takeIf { it > 0 }?.toString().orEmpty()
+                finishCp = swapped.second.toString()
+            },
+        )
+        Text(
+            if (punchingSystem == PUNCH_SPORTIDUINO) {
+                "Sportiduino: заводские номера — старт 240, финиш 245. Номер чипа в протоколе можно задать отдельно."
+            } else {
+                "SFR: заводские номера — старт 241, финиш 240. Номер чипа совпадает со стартовым номером."
+            },
+            color = Muted,
+        )
         if (rogaine) {
             Text("Тип старта", style = MaterialTheme.typography.labelLarge)
             StartModeRow(
@@ -5123,8 +5199,10 @@ fun EventSettingsScreen(
                 onSave(
                     settings.copy(
                         title = title.trim(),
-                        startCp = startCp.toIntOrNull() ?: if (rogaine && timeStart) 0 else CP_START,
-                        finishCp = finishCp.toIntOrNull() ?: CP_FINISH,
+                        punchingSystem = punchingSystem,
+                        startCp = startCp.toIntOrNull()
+                            ?: if (rogaine && timeStart) 0 else defaultStartCp(punchingSystem),
+                        finishCp = finishCp.toIntOrNull() ?: defaultFinishCp(punchingSystem),
                         controlMinutes = minutes.toIntOrNull()?.coerceAtLeast(1) ?: 120,
                         penaltyPerMinute = penalty.toIntOrNull()?.coerceAtLeast(0) ?: 1,
                         dqMinutes = dq.toIntOrNull()?.coerceAtLeast(0) ?: 15,
@@ -5138,6 +5216,33 @@ fun EventSettingsScreen(
             },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Сохранить") }
+    }
+}
+
+@Composable
+private fun PunchingSystemRow(
+    selected: String,
+    onSelect: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onSelect(PUNCH_SFR) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = selected != PUNCH_SPORTIDUINO, onClick = { onSelect(PUNCH_SFR) })
+            Text("SFR")
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onSelect(PUNCH_SPORTIDUINO) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = selected == PUNCH_SPORTIDUINO, onClick = { onSelect(PUNCH_SPORTIDUINO) })
+            Text("Sportiduino")
+        }
     }
 }
 

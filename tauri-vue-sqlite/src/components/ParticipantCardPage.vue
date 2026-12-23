@@ -138,6 +138,7 @@ type PathDistanceInfo = {
 
 const pathDistance = ref<PathDistanceInfo | null>(null);
 const sportKind = ref<"rogaine" | "orient" | "marking">("rogaine");
+const punchingSystem = ref<"sfr" | "sportiduino">("sfr");
 const penaltyChoices = ref<number[]>([]);
 const startCp = ref<number | null>(null);
 const finishCp = ref<number>(0);
@@ -563,11 +564,13 @@ async function loadDetails() {
         start_cp?: number | null;
         finish_cp?: number;
         cp_penalty_minutes?: number[];
+        punching_system?: string;
       }>("get_settings");
       sportKind.value =
         settings.sport_kind === "orient" || settings.sport_kind === "marking"
           ? settings.sport_kind
           : "rogaine";
+      punchingSystem.value = settings.punching_system === "sportiduino" ? "sportiduino" : "sfr";
       penaltyChoices.value = Array.isArray(settings.cp_penalty_minutes)
         ? settings.cp_penalty_minutes
         : [];
@@ -575,6 +578,7 @@ async function loadDetails() {
       finishCp.value = Number(settings.finish_cp || 0);
     } catch {
       sportKind.value = "rogaine";
+      punchingSystem.value = "sfr";
     }
     courseControls.value = [];
     courseRandomOrder.value = [];
@@ -1632,6 +1636,8 @@ async function openPathWindow() {
       :open="addToProtocolOpen"
       :busy="busy"
       :initial="addToProtocolDraft"
+      :is-orient="isOrient"
+      :is-sfr="punchingSystem !== 'sportiduino'"
       title="Добавить в протокол"
       @close="closeAddToProtocol"
       @saved="onAddedToProtocol"

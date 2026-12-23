@@ -132,6 +132,13 @@ pub struct Settings {
     pub sport_kind: String,
     #[serde(default)]
     pub cp_penalty_minutes: Vec<i64>,
+    /// "sfr" | "sportiduino"
+    #[serde(default = "default_punching_system")]
+    pub punching_system: String,
+}
+
+fn default_punching_system() -> String {
+    "sfr".to_string()
 }
 
 #[derive(Debug, Serialize)]
@@ -1228,6 +1235,7 @@ pub fn init_db(conn: &Connection) -> Result<(), String> {
         ("competition_date", "".to_string()),
         ("competition_start_time", "".to_string()),
         ("sport_kind", "rogaine".to_string()),
+        ("punching_system", "sfr".to_string()),
     ] {
         conn.execute(
             "INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)",
@@ -1798,9 +1806,10 @@ fn prepare_phone_item(
             ((idx as i64) + 1, *cp, dt.format("%Y-%m-%d %H:%M:%S").to_string())
         })
         .collect();
+    let start_cp = get_settings(conn)?.start_cp.unwrap_or(241);
     let start_idx = punches
         .iter()
-        .position(|(cp, _)| *cp == 241)
+        .position(|(cp, _)| *cp == start_cp)
         .unwrap_or(0);
     let (bib, name, course_name, matched) = match item.logical_id {
         Some(logical_id) => {
@@ -2608,7 +2617,12 @@ pub fn apply_field_person_upsert(
     if logical_id <= 0 {
         return Ok(FieldApplyChange::Skipped);
     }
-    let resolved_chip = chip_number.filter(|value| *value > 0);
+    let sfr = is_sfr_system(&get_settings(conn)?.punching_system);
+    let resolved_chip = if sfr {
+        Some(logical_id)
+    } else {
+        chip_number.filter(|value| *value > 0)
+    };
     let bib = logical_id.to_string();
     let phone_name = name.trim();
     let phone_format = course.trim();
@@ -2848,6 +2862,17 @@ pub fn apply_field_event_config(
     patch("competition_start_time", "competition_start_time")?;
     patch("competition_date", "competition_date")?;
     patch("sport_kind", "sport_kind")?;
+    if let Some(v) = payload.get("punching_system") {
+        if !v.is_null() {
+            let system = normalize_punching_system(&match v {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string(),
+            });
+            set_setting_value(conn, "punching_system", &system)?;
+            rewrite_sfr_chip_numbers(conn)?;
+            changed = true;
+        }
+    }
     if let Some(v) = payload.get("cp_penalty_minutes") {
         if !v.is_null() {
             let minutes = match v {
@@ -3345,6 +3370,7 @@ pub fn import_phone_protocol(
         .map_err(|e| format!("снимок протокола повреждён: {e}"))?;
     let mut added = 0_i64;
     let mut updated = 0_i64;
+    let sfr = is_sfr_system(&get_settings(conn)?.punching_system);
     let tx = conn
         .transaction()
         .map_err(|e| format!("start protocol snapshot transaction: {e}"))?;
@@ -3393,7 +3419,11 @@ pub fn import_phone_protocol(
                 if !format_name.is_empty() {
                     link_protocol_course_tx(&tx, entry_id, &format_name)?;
                 }
-                let chip = person.chip_number.filter(|value| *value > 0).or(Some(id));
+                let chip = if sfr {
+                    Some(id)
+                } else {
+                    person.chip_number.filter(|value| *value > 0).or(Some(id))
+                };
                 set_protocol_chip_number_tx(&tx, entry_id, chip)?;
                 added += 1;
                 changed = true;
@@ -3481,7 +3511,9 @@ pub fn import_phone_protocol(
                     if !next_format_name.is_empty() {
                         link_protocol_course_tx(&tx, entry_id, &next_format_name)?;
                     }
-                    if let Some(chip) = person.chip_number.filter(|value| *value > 0) {
+                    if sfr {
+                        set_protocol_chip_number_tx(&tx, entry_id, Some(id))?;
+                    } else if let Some(chip) = person.chip_number.filter(|value| *value > 0) {
                         set_protocol_chip_number_tx(&tx, entry_id, Some(chip))?;
                     }
                     let _ = existing_name;
@@ -3646,7 +3678,9 @@ pub fn import_start_protocol_content(
     csv_content: &str,
     reset: bool,
 ) -> Result<StartProtocolImportSummary, String> {
-    let orient = is_course_order_kind(&get_settings(conn)?.sport_kind);
+    let settings = get_settings(conn)?;
+    let orient = is_course_order_kind(&settings.sport_kind);
+    let sfr = is_sfr_system(&settings.punching_system);
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(b';')
         .has_headers(true)
@@ -3678,10 +3712,10 @@ pub fn import_start_protocol_content(
 
     let chip_col = chip_column_index(&headers);
     let (imported_rows, missing_course_count) = if orient {
-        import_orient_start_protocol_rows(&tx, &mut reader, reset, chip_col)?
+        import_orient_start_protocol_rows(&tx, &mut reader, reset, chip_col, sfr)?
     } else {
         (
-            import_rogaine_start_protocol_rows(&tx, &mut reader, reset, chip_col)?,
+            import_rogaine_start_protocol_rows(&tx, &mut reader, reset, chip_col, sfr)?,
             0,
         )
     };
@@ -3710,6 +3744,7 @@ fn import_rogaine_start_protocol_rows<R: std::io::Read>(
     reader: &mut csv::Reader<R>,
     reset: bool,
     chip_col: Option<usize>,
+    sfr: bool,
 ) -> Result<i64, String> {
     let mut imported_rows = 0_i64;
     let upsert_sql = if reset {
@@ -3759,7 +3794,7 @@ fn import_rogaine_start_protocol_rows<R: std::io::Read>(
             Some(ensure_format_id_tx(tx, &format_name)?)
         };
         let birth_date_iso = parse_birth_date_ru(&birth_date_raw);
-        let chip_number = chip_number_from_row(&rec, chip_col, &participant_id, source_row)?;
+        let chip_number = chip_number_from_row(&rec, chip_col, &participant_id, source_row, sfr)?;
         let changed = stmt
             .execute(params![
                 participant_id,
@@ -3794,6 +3829,7 @@ fn import_orient_start_protocol_rows<R: std::io::Read>(
     reader: &mut csv::Reader<R>,
     reset: bool,
     chip_col: Option<usize>,
+    sfr: bool,
 ) -> Result<(i64, i64), String> {
     let mut imported_rows = 0_i64;
     let mut missing_course_count = 0_i64;
@@ -3817,7 +3853,7 @@ fn import_orient_start_protocol_rows<R: std::io::Read>(
         } else {
             Some(ensure_course_name_tx(tx, &course_raw)?)
         };
-        let chip_number = chip_number_from_row(&rec, chip_col, &participant_id, source_row)?;
+        let chip_number = chip_number_from_row(&rec, chip_col, &participant_id, source_row, sfr)?;
         let existing = find_protocol_by_bib_tx(tx, &participant_id)?;
         if let Some((protocol_id, old_name)) = existing {
             if old_name != name {
@@ -4766,6 +4802,7 @@ fn apply_format_settings_tx(
             .unwrap_or_else(|| global.competition_start_time.clone()),
         sport_kind: global.sport_kind.clone(),
         cp_penalty_minutes: global.cp_penalty_minutes.clone(),
+        punching_system: global.punching_system.clone(),
     })
 }
 
@@ -5850,6 +5887,7 @@ fn settings_from_map(map: BTreeMap<String, String>) -> Result<Settings, String> 
     let mut competition_start_time = String::new();
     let mut sport_kind = "rogaine".to_string();
     let mut cp_penalty_minutes = Vec::new();
+    let mut punching_system = "sfr".to_string();
     for (k, v) in map {
         let parsed = v.parse::<i64>().unwrap_or(0);
         match k.as_str() {
@@ -5879,6 +5917,7 @@ fn settings_from_map(map: BTreeMap<String, String>) -> Result<Settings, String> 
                 }
             }
             "cp_penalty_minutes" => cp_penalty_minutes = parse_cp_penalty_minutes(&v),
+            "punching_system" => punching_system = normalize_punching_system(&v),
             _ => {}
         }
     }
@@ -5893,6 +5932,7 @@ fn settings_from_map(map: BTreeMap<String, String>) -> Result<Settings, String> 
         competition_start_time,
         sport_kind,
         cp_penalty_minutes,
+        punching_system,
     })
 }
 
@@ -5947,6 +5987,73 @@ pub fn is_rogaine_kind(kind: &str) -> bool {
 
 pub fn is_course_order_kind(kind: &str) -> bool {
     !is_rogaine_kind(kind)
+}
+
+pub fn normalize_punching_system(raw: &str) -> String {
+    if raw.trim().eq_ignore_ascii_case("sportiduino") {
+        "sportiduino".to_string()
+    } else {
+        "sfr".to_string()
+    }
+}
+
+fn is_sfr_system(raw: &str) -> bool {
+    normalize_punching_system(raw) == "sfr"
+}
+
+fn default_start_cp_for(system: &str) -> i64 {
+    if is_sfr_system(system) {
+        241
+    } else {
+        240
+    }
+}
+
+fn default_finish_cp_for(system: &str) -> i64 {
+    if is_sfr_system(system) {
+        240
+    } else {
+        245
+    }
+}
+
+fn stations_after_system_change(
+    old_system: &str,
+    new_system: &str,
+    start_cp: Option<i64>,
+    finish_cp: i64,
+) -> (Option<i64>, i64) {
+    let from = normalize_punching_system(old_system);
+    let to = normalize_punching_system(new_system);
+    if from == to {
+        return (start_cp, finish_cp);
+    }
+    let old_start = default_start_cp_for(&from);
+    let old_finish = default_finish_cp_for(&from);
+    if start_cp == Some(old_start) && finish_cp == old_finish {
+        (
+            Some(default_start_cp_for(&to)),
+            default_finish_cp_for(&to),
+        )
+    } else {
+        (start_cp, finish_cp)
+    }
+}
+
+fn rewrite_sfr_chip_numbers(conn: &Connection) -> Result<(), String> {
+    if !is_sfr_system(&get_settings(conn)?.punching_system) {
+        return Ok(());
+    }
+    conn.execute(
+        r#"
+        UPDATE start_protocol
+        SET chip_number = CAST(TRIM(participant_id) AS INTEGER)
+        WHERE CAST(TRIM(participant_id) AS INTEGER) > 0
+        "#,
+        [],
+    )
+    .map_err(|e| format!("rewrite sfr chip numbers: {e}"))?;
+    Ok(())
 }
 
 pub fn is_marking_kind(kind: &str) -> bool {
@@ -6023,7 +6130,9 @@ pub fn set_settings(
     competition_date: Option<String>,
     competition_start_time: Option<String>,
     sport_kind: Option<String>,
+    punching_system: Option<String>,
 ) -> Result<Settings, String> {
+    let prev = get_settings(conn)?;
     let only_sport_kind = sport_kind.is_some()
         && control_minutes.is_none()
         && penalty_per_minute.is_none()
@@ -6032,7 +6141,8 @@ pub fn set_settings(
         && start_mode.is_none()
         && start_cp.is_none()
         && competition_date.is_none()
-        && competition_start_time.is_none();
+        && competition_start_time.is_none()
+        && punching_system.is_none();
     for (key, maybe_value) in [
         ("control_minutes", control_minutes),
         ("penalty_per_minute", penalty_per_minute),
@@ -6145,6 +6255,47 @@ pub fn set_settings(
             .map_err(|e| format!("set setting start_mode for orient: {e}"))?;
         }
     }
+    if let Some(system_value) = punching_system {
+        let next_system = normalize_punching_system(&system_value);
+        conn.execute(
+            r#"
+            INSERT INTO settings(key, value) VALUES(?, ?)
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value
+            "#,
+            params!["punching_system", next_system],
+        )
+        .map_err(|e| format!("set setting punching_system: {e}"))?;
+        let after = get_settings(conn)?;
+        if next_system != prev.punching_system {
+            let (start, finish) = stations_after_system_change(
+                &prev.punching_system,
+                &next_system,
+                after.start_cp,
+                after.finish_cp,
+            );
+            let start_value = match start {
+                Some(cp) if cp > 0 => cp.to_string(),
+                _ => String::new(),
+            };
+            conn.execute(
+                r#"
+                INSERT INTO settings(key, value) VALUES(?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                "#,
+                params!["start_cp", start_value],
+            )
+            .map_err(|e| format!("set setting start_cp for punching system: {e}"))?;
+            conn.execute(
+                r#"
+                INSERT INTO settings(key, value) VALUES(?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                "#,
+                params!["finish_cp", finish.to_string()],
+            )
+            .map_err(|e| format!("set setting finish_cp for punching system: {e}"))?;
+        }
+        rewrite_sfr_chip_numbers(conn)?;
+    }
     let settings = get_settings(conn)?;
     if !only_sport_kind {
         validate_settings(&settings)?;
@@ -6181,9 +6332,14 @@ pub fn put_settings(conn: &Connection, settings: &Settings) -> Result<Settings, 
         ("competition_date", date),
         ("competition_start_time", time),
         ("sport_kind", kind),
+        (
+            "punching_system",
+            normalize_punching_system(&settings.punching_system),
+        ),
     ] {
         set_setting_value(conn, key, &value)?;
     }
+    rewrite_sfr_chip_numbers(conn)?;
     get_settings(conn)
 }
 
@@ -10652,9 +10808,14 @@ pub fn add_start_protocol_entry(
     if pid.is_empty() || name.is_empty() {
         return Err("Поля id и имя обязательны".to_string());
     }
-    let resolved_chip = chip_number
-        .filter(|value| *value > 0)
-        .or_else(|| default_chip_from_bib(&pid));
+    let sfr = is_sfr_system(&get_settings(conn)?.punching_system);
+    let resolved_chip = if sfr {
+        default_chip_from_bib(&pid)
+    } else {
+        chip_number
+            .filter(|value| *value > 0)
+            .or_else(|| default_chip_from_bib(&pid))
+    };
     if let Some(value) = resolved_chip {
         if !(1..=65_535).contains(&value) {
             return Err("Номер чипа должен быть от 1 до 65535".to_string());
@@ -10846,7 +11007,8 @@ pub fn update_start_protocol_entry(
     }
     let old_bib = default_chip_from_bib(&old_pid);
     let new_bib = default_chip_from_bib(&pid);
-    if old_chip.is_none() || old_chip == old_bib {
+    let sfr = is_sfr_system(&get_settings(conn)?.punching_system);
+    if sfr || old_chip.is_none() || old_chip == old_bib {
         set_protocol_chip_number_tx(&tx, entry_id, new_bib)?;
         ensure_unique_chip_numbers_tx(&tx)?;
     }
@@ -11444,6 +11606,12 @@ pub struct StartPack {
     pub exclusions: Vec<EventPackExclusion>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", rename = "cpPenaltyMinutes")]
     pub cp_penalty_minutes: Vec<i64>,
+    #[serde(default = "default_punching_system", rename = "punchingSystem")]
+    pub punching_system: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "startCp")]
+    pub start_cp: Option<i64>,
+    #[serde(default, rename = "finishCp")]
+    pub finish_cp: i64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -11519,6 +11687,9 @@ pub fn build_start_pack(conn: &Connection) -> Result<StartPack, String> {
             &control_positions_mm,
             &exclusions,
             &settings.cp_penalty_minutes,
+            &settings.punching_system,
+            settings.start_cp,
+            settings.finish_cp,
         ),
         sport: settings.sport_kind,
         slug,
@@ -11528,6 +11699,9 @@ pub fn build_start_pack(conn: &Connection) -> Result<StartPack, String> {
         control_positions_mm,
         exclusions,
         cp_penalty_minutes: settings.cp_penalty_minutes,
+        punching_system: settings.punching_system,
+        start_cp: settings.start_cp,
+        finish_cp: settings.finish_cp,
     })
 }
 
@@ -11575,6 +11749,9 @@ fn start_pack_revision(
     control_positions_mm: &std::collections::BTreeMap<i64, [f64; 2]>,
     exclusions: &[EventPackExclusion],
     cp_penalty_minutes: &[i64],
+    punching_system: &str,
+    start_cp: Option<i64>,
+    finish_cp: i64,
 ) -> i64 {
     let mut hasher = DefaultHasher::new();
     sport.hash(&mut hasher);
@@ -11607,6 +11784,9 @@ fn start_pack_revision(
         rule.max_leg_seconds.hash(&mut hasher);
     }
     cp_penalty_minutes.hash(&mut hasher);
+    punching_system.hash(&mut hasher);
+    start_cp.hash(&mut hasher);
+    finish_cp.hash(&mut hasher);
     hasher.finish() as i64
 }
 
@@ -11652,6 +11832,8 @@ pub struct EventPackSettings {
     pub competition_start_time: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cp_penalty_minutes: Vec<i64>,
+    #[serde(default = "default_punching_system")]
+    pub punching_system: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -11889,6 +12071,7 @@ pub fn build_event_pack(conn: &Connection, title: &str) -> Result<EventPack, Str
             competition_date: settings.competition_date,
             competition_start_time: settings.competition_start_time,
             cp_penalty_minutes: settings.cp_penalty_minutes.clone(),
+            punching_system: settings.punching_system.clone(),
         },
         formats,
         award_groups,
@@ -11972,6 +12155,7 @@ fn event_pack_revision(pack: &EventPack) -> i64 {
     pack.settings.start_mode.hash(&mut hasher);
     pack.settings.competition_date.hash(&mut hasher);
     pack.settings.competition_start_time.hash(&mut hasher);
+    pack.settings.punching_system.hash(&mut hasher);
     for format in &pack.formats {
         format.name.hash(&mut hasher);
         format.control_minutes.hash(&mut hasher);
@@ -14134,10 +14318,13 @@ fn chip_number_from_row(
     chip_col: Option<usize>,
     participant_id: &str,
     source_row: i64,
+    sfr: bool,
 ) -> Result<Option<i64>, String> {
-    if let Some(idx) = chip_col {
-        if let Some(value) = parse_optional_chip_number(&field(rec, idx), source_row)? {
-            return Ok(Some(value));
+    if !sfr {
+        if let Some(idx) = chip_col {
+            if let Some(value) = parse_optional_chip_number(&field(rec, idx), source_row)? {
+                return Ok(Some(value));
+            }
         }
     }
     Ok(default_chip_from_bib(participant_id))
@@ -14481,7 +14668,7 @@ mod tests {
         list_courses, orient_course_legs, orient_start_punch_kind, parse_cp_penalty_minutes, parse_logical_bib, parse_time,
         query_participant_details, query_results, query_start_protocol, recalculate, register_search_functions, resolve_orient_leg_to,
         STATUS_DNS, STATUS_DNF, STATUS_DQ, STATUS_OK,
-        set_setting_value, suggested_start_time, stamp_clock_times, normalize_mark_clocks,
+        set_setting_value, set_settings, suggested_start_time, stamp_clock_times, normalize_mark_clocks,
         ExclusionRule, Mark, Settings,
     };
     use chrono::{Duration, NaiveDate, NaiveTime};
@@ -15057,6 +15244,7 @@ mod tests {
     fn start_protocol_keeps_chip_number_when_it_differs_from_bib() {
         let conn = memory_db();
         set_setting_value(&conn, "sport_kind", "orient").unwrap();
+        set_setting_value(&conn, "punching_system", "sportiduino").unwrap();
         import_start_protocol_content(
             &conn,
             "номер;фио;дистанция;номер чипа\n12;Иванов Иван;D1;18428\n",
@@ -15079,6 +15267,88 @@ mod tests {
     fn new_db_defaults_start_cp_to_241() {
         let conn = memory_db();
         let settings = get_settings(&conn).unwrap();
+        assert_eq!(settings.start_cp, Some(241));
+        assert_eq!(settings.finish_cp, 240);
+        assert_eq!(settings.punching_system, "sfr");
+    }
+
+    #[test]
+    fn switching_to_sportiduino_replaces_factory_stations() {
+        let conn = memory_db();
+        let settings = set_settings(
+            &conn,
+            None,
+            None,
+            None,
+            Some(240),
+            Some("station".to_string()),
+            Some(241),
+            None,
+            None,
+            None,
+            Some("sportiduino".to_string()),
+        )
+        .unwrap();
+        assert_eq!(settings.punching_system, "sportiduino");
+        assert_eq!(settings.start_cp, Some(240));
+        assert_eq!(settings.finish_cp, 245);
+        let pack = build_start_pack(&conn).unwrap();
+        assert_eq!(pack.punching_system, "sportiduino");
+        assert_eq!(pack.start_cp, Some(240));
+        assert_eq!(pack.finish_cp, 245);
+        let event = build_event_pack(&conn, "Тест").unwrap();
+        assert_eq!(event.settings.punching_system, "sportiduino");
+        assert_eq!(event.settings.start_cp, Some(240));
+        assert_eq!(event.settings.finish_cp, 245);
+    }
+
+    #[test]
+    fn switching_keeps_custom_stations() {
+        let conn = memory_db();
+        set_setting_value(&conn, "start_cp", "31").unwrap();
+        set_setting_value(&conn, "finish_cp", "32").unwrap();
+        let settings = set_settings(
+            &conn,
+            None,
+            None,
+            None,
+            Some(32),
+            Some("station".to_string()),
+            Some(31),
+            None,
+            None,
+            None,
+            Some("sportiduino".to_string()),
+        )
+        .unwrap();
+        assert_eq!(settings.start_cp, Some(31));
+        assert_eq!(settings.finish_cp, 32);
+    }
+
+    #[test]
+    fn sfr_import_copies_chip_from_bib() {
+        let conn = memory_db();
+        set_setting_value(&conn, "sport_kind", "orient").unwrap();
+        import_start_protocol_content(
+            &conn,
+            "номер;фио;дистанция;номер чипа\n12;Иванов Иван;D1;18428\n",
+            true,
+        )
+        .unwrap();
+        let pack = build_start_pack(&conn).unwrap();
+        assert_eq!(pack.people[0].chip_number, 12);
+    }
+
+    #[test]
+    fn old_event_config_without_punching_system_stays_sfr() {
+        let conn = memory_db();
+        apply_field_event_config(
+            &conn,
+            &serde_json::json!({"start_cp": 241, "finish_cp": 240}),
+        )
+        .unwrap();
+        let settings = get_settings(&conn).unwrap();
+        assert_eq!(settings.punching_system, "sfr");
         assert_eq!(settings.start_cp, Some(241));
         assert_eq!(settings.finish_cp, 240);
     }
@@ -15389,6 +15659,7 @@ mod tests {
             competition_start_time: "10:00:00".to_string(),
             sport_kind: "rogaine".to_string(),
             cp_penalty_minutes: Vec::new(),
+            punching_system: "sfr".to_string(),
         };
         let result = calculate_result(
             &participant,
@@ -15537,6 +15808,7 @@ mod tests {
             competition_start_time: String::new(),
             sport_kind: "orient".to_string(),
             cp_penalty_minutes: Vec::new(),
+            punching_system: "sfr".to_string(),
         }
     }
 

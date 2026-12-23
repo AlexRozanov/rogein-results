@@ -22,6 +22,7 @@ fun eventConfigPayloadJson(
     legendsJson: String? = null,
     mapPointsJson: String? = null,
     cpPenaltyMinutes: List<Int>? = null,
+    punchingSystem: String? = null,
 ): String {
     val obj = JSONObject()
     if (controlMinutes != null) obj.put("control_minutes", controlMinutes)
@@ -41,6 +42,7 @@ fun eventConfigPayloadJson(
     if (cpPenaltyMinutes != null) {
         obj.put("cp_penalty_minutes", org.json.JSONArray(cpPenaltyMinutes))
     }
+    if (punchingSystem != null) obj.put("punching_system", punchingSystem)
     return obj.toString()
 }
 

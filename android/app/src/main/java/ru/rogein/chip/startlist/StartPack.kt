@@ -14,6 +14,9 @@ data class StartPack(
     /** null = старый пакет без поля — исключения не меняем. */
     val exclusions: List<EventPackExclusionFile>? = null,
     val cpPenaltyMinutes: List<Int>? = null,
+    val punchingSystem: String = ru.rogein.chip.parse.PUNCH_SFR,
+    val startCp: Int? = null,
+    val finishCp: Int? = null,
 )
 
 data class StartCourse(
@@ -71,5 +74,8 @@ fun parseStartPack(json: String): StartPack {
         controlPositionsMm = file.controlPositionsMm,
         exclusions = file.exclusions,
         cpPenaltyMinutes = file.cpPenaltyMinutes,
+        punchingSystem = file.punchingSystem,
+        startCp = file.startCp,
+        finishCp = file.finishCp,
     )
 }

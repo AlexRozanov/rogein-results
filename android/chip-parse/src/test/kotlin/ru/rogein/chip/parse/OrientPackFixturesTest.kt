@@ -20,6 +20,9 @@ class OrientPackFixturesTest {
         assertEquals(listOf("D1"), pack.people[0].courses)
         assertEquals("D1", pack.people[0].currentCourse)
         assertEquals(8, pack.people[0].chipNumber)
+        assertEquals(PUNCH_SFR, pack.punchingSystem)
+        assertEquals(null, pack.startCp)
+        assertEquals(null, pack.finishCp)
         assertEquals(12, pack.people[1].id)
         assertEquals(12, pack.people[1].chipNumber)
         assertEquals(listOf("D1", "D2"), pack.people[1].courses)
@@ -40,6 +43,27 @@ class OrientPackFixturesTest {
         )
         assertEquals(12, pack.people[0].id)
         assertEquals(18428, pack.people[0].chipNumber)
+        assertEquals(PUNCH_SFR, pack.punchingSystem)
+    }
+
+    @Test
+    fun startPackReadsSportiduinoStations() {
+        val pack = parseStartPackJson(
+            """
+            {
+              "revision": 1,
+              "sport": "orient",
+              "punchingSystem": "sportiduino",
+              "startCp": 240,
+              "finishCp": 245,
+              "courses": [],
+              "people": []
+            }
+            """.trimIndent(),
+        )
+        assertEquals(PUNCH_SPORTIDUINO, pack.punchingSystem)
+        assertEquals(240, pack.startCp)
+        assertEquals(245, pack.finishCp)
     }
 
     @Test

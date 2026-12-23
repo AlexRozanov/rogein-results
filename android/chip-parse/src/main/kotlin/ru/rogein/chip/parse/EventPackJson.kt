@@ -32,6 +32,7 @@ data class EventPackSettingsFile(
     val competitionDate: String,
     val competitionStartTime: String,
     val cpPenaltyMinutes: List<Int> = emptyList(),
+    val punchingSystem: String = PUNCH_SFR,
 )
 
 data class EventPackFormatFile(
@@ -207,21 +208,27 @@ fun parseEventPackJson(text: String): EventPackFile {
         },
         slug = root.optString("slug").trim(),
         title = root.optString("title").trim(),
-        settings = EventPackSettingsFile(
-            controlMinutes = objInt(settingsObj, "controlMinutes", "control_minutes") ?: 120,
-            penaltyPerMinute = objInt(settingsObj, "penaltyPerMinute", "penalty_per_minute") ?: 1,
-            dqMinutes = objInt(settingsObj, "dqMinutes", "dq_minutes") ?: 15,
-            startCp = objInt(settingsObj, "startCp", "start_cp") ?: CP_START,
-            finishCp = objInt(settingsObj, "finishCp", "finish_cp") ?: CP_FINISH,
-            startMode = settingsObj.optStr("startMode", "start_mode").ifBlank { "station" },
-            competitionDate = settingsObj.optStr("competitionDate", "competition_date"),
-            competitionStartTime = settingsObj.optStr("competitionStartTime", "competition_start_time"),
-            cpPenaltyMinutes = parseCpPenaltyMinutes(
-                settingsObj.opt("cpPenaltyMinutes")?.toString()
-                    ?: settingsObj.opt("cp_penalty_minutes")?.toString()
-                    ?: "",
-            ),
-        ),
+        settings = run {
+            val punchingSystem = normalizePunchingSystem(
+                settingsObj.optStr("punchingSystem", "punching_system"),
+            )
+            EventPackSettingsFile(
+                controlMinutes = objInt(settingsObj, "controlMinutes", "control_minutes") ?: 120,
+                penaltyPerMinute = objInt(settingsObj, "penaltyPerMinute", "penalty_per_minute") ?: 1,
+                dqMinutes = objInt(settingsObj, "dqMinutes", "dq_minutes") ?: 15,
+                startCp = objInt(settingsObj, "startCp", "start_cp") ?: defaultStartCp(punchingSystem),
+                finishCp = objInt(settingsObj, "finishCp", "finish_cp") ?: defaultFinishCp(punchingSystem),
+                startMode = settingsObj.optStr("startMode", "start_mode").ifBlank { "station" },
+                competitionDate = settingsObj.optStr("competitionDate", "competition_date"),
+                competitionStartTime = settingsObj.optStr("competitionStartTime", "competition_start_time"),
+                cpPenaltyMinutes = parseCpPenaltyMinutes(
+                    settingsObj.opt("cpPenaltyMinutes")?.toString()
+                        ?: settingsObj.opt("cp_penalty_minutes")?.toString()
+                        ?: "",
+                ),
+                punchingSystem = punchingSystem,
+            )
+        },
         formats = formats,
         awardGroups = awardGroups,
         people = people,

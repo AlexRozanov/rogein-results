@@ -117,7 +117,10 @@ class FieldOpApplier(
                 val p = parseCorrectionDeletePayload(op.payloadJson)
                 event.applyCorrectionDelete(p.correctionId)
             }
-            FieldOpType.EVENT_CONFIG -> event.applyEventConfig(op.payloadJson)
+            FieldOpType.EVENT_CONFIG -> {
+                event.applyEventConfig(op.payloadJson)
+                startList.rewriteChipsIfSfr()
+            }
             FieldOpType.QUEUE_DROP -> {
                 val p = parseQueueDropPayload(op.payloadJson)
                 queueDao.deleteById(p.queueId)

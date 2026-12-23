@@ -4,6 +4,7 @@ import IconActionButton from "./IconActionButton.vue";
 import DateInput from "./DateInput.vue";
 
 export type SportKind = "rogaine" | "orient" | "marking";
+export type PunchingSystem = "sfr" | "sportiduino";
 
 type NativeSettings = {
   control_minutes: number;
@@ -16,6 +17,7 @@ type NativeSettings = {
   competition_start_time: string;
   sport_kind: SportKind;
   cp_penalty_minutes?: number[];
+  punching_system?: PunchingSystem;
 };
 
 const props = defineProps<{
@@ -39,6 +41,7 @@ const form = ref<NativeSettings>({
   competition_start_time: "",
   sport_kind: "rogaine",
   cp_penalty_minutes: [],
+  punching_system: "sfr",
 });
 
 const isOrient = computed(() => form.value.sport_kind !== "rogaine");
@@ -64,6 +67,7 @@ watch(
             ? next.sport_kind
             : "rogaine",
         cp_penalty_minutes: Array.isArray(next.cp_penalty_minutes) ? [...next.cp_penalty_minutes] : [],
+        punching_system: next.punching_system === "sportiduino" ? "sportiduino" : "sfr",
         competition_start_time: toTimeInputValue(next.competition_start_time),
       };
     }
@@ -86,6 +90,20 @@ function onStartCpInput(event: Event) {
 function requestKind(kind: SportKind) {
   if (kind === form.value.sport_kind) return;
   emit("requestSportKind", kind);
+}
+
+function requestPunching(system: PunchingSystem) {
+  const prev = form.value.punching_system === "sportiduino" ? "sportiduino" : "sfr";
+  if (system === prev) return;
+  const start = form.value.start_cp ?? 0;
+  const finish = form.value.finish_cp;
+  const oldStart = prev === "sportiduino" ? 240 : 241;
+  const oldFinish = prev === "sportiduino" ? 245 : 240;
+  if (start === oldStart && finish === oldFinish) {
+    form.value.start_cp = system === "sportiduino" ? 240 : 241;
+    form.value.finish_cp = system === "sportiduino" ? 245 : 240;
+  }
+  form.value.punching_system = system;
 }
 
 function togglePenalty(min: number) {
@@ -113,6 +131,7 @@ function submit() {
     competition_start_time: String(form.value.competition_start_time || "").trim(),
     sport_kind: form.value.sport_kind,
     cp_penalty_minutes: isMarking.value ? [...(form.value.cp_penalty_minutes ?? [])] : [],
+    punching_system: form.value.punching_system === "sportiduino" ? "sportiduino" : "sfr",
     start_mode: isOrient.value ? "station" : form.value.start_mode,
   });
 }
@@ -128,6 +147,7 @@ function submit() {
           ? "заданное направление"
           : "рогейн"
     }},
+    {{ settings.punching_system === "sportiduino" ? "Sportiduino" : "SFR" }},
     старт КП {{ settings.start_cp ?? "—" }},
     финиш {{ settings.finish_cp }},
     контроль {{ settings.control_minutes }} мин,
@@ -208,6 +228,34 @@ function submit() {
       </button>
     </div>
   </div>
+
+  <div class="sport-kind-row">
+    <button
+      type="button"
+      class="sport-kind-btn"
+      :class="{ active: form.punching_system !== 'sportiduino' }"
+      :disabled="busy"
+      @click="requestPunching('sfr')"
+    >
+      SFR
+    </button>
+    <button
+      type="button"
+      class="sport-kind-btn"
+      :class="{ active: form.punching_system === 'sportiduino' }"
+      :disabled="busy"
+      @click="requestPunching('sportiduino')"
+    >
+      Sportiduino
+    </button>
+  </div>
+  <p class="subtitle">
+    {{
+      form.punching_system === "sportiduino"
+        ? "Sportiduino: заводские номера — старт 240, финиш 245. Номер чипа в протоколе можно задать отдельно."
+        : "SFR: заводские номера — старт 241, финиш 240. Номер чипа совпадает со стартовым номером."
+    }}
+  </p>
 
   <div class="native-settings">
     <template v-if="!isOrient">

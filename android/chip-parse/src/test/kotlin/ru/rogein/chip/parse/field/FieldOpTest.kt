@@ -144,11 +144,17 @@ class FieldOpTest {
 
     @Test
     fun eventConfigIncludesControlMinutes() {
-        val raw = eventConfigPayloadJson(controlMinutes = 90, startCp = 241, finishCp = 240)
+        val raw = eventConfigPayloadJson(
+            controlMinutes = 90,
+            startCp = 241,
+            finishCp = 240,
+            punchingSystem = "sfr",
+        )
         val obj = parseEventConfigPayload(raw)
         assertEquals(90, obj.getInt("control_minutes"))
         assertEquals(241, obj.getInt("start_cp"))
         assertEquals(240, obj.getInt("finish_cp"))
+        assertEquals("sfr", obj.getString("punching_system"))
     }
 
     @Test

@@ -86,6 +86,7 @@ const coursesMismatchOpen = ref(false);
 const pageSize = ref(50);
 const pageOffset = ref(0);
 const formatRows = ref<StartProtocolFormatRow[]>([]);
+const punchingSystem = ref<"sfr" | "sportiduino">("sfr");
 
 const editId = ref<number | null>(null);
 const editChipId = ref<string>("");
@@ -112,8 +113,18 @@ onMounted(() => {
   void loadFormats();
   void loadCourses();
   void refresh();
+  void loadPunchingSystem();
   window.addEventListener("keydown", onTeamHotkey);
 });
+
+async function loadPunchingSystem() {
+  try {
+    const settings = await invoke<{ punching_system?: string }>("get_settings");
+    punchingSystem.value = settings.punching_system === "sportiduino" ? "sportiduino" : "sfr";
+  } catch {
+    punchingSystem.value = "sfr";
+  }
+}
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onTeamHotkey);
@@ -239,6 +250,7 @@ async function onSortChanged(column: SortBy) {
 }
 
 async function refresh() {
+  void loadPunchingSystem();
   try {
     const response = await invoke<StartProtocolResponse>("get_start_protocol", protocolQuery());
     rows.value = response.rows;
@@ -1226,6 +1238,7 @@ async function deleteFormat(formatId: number, name: string, usageCount: number) 
       :open="addModalOpen"
       :busy="props.busy"
       :is-orient="props.isOrient"
+      :is-sfr="punchingSystem !== 'sportiduino'"
       title="Добавить участника"
       @close="closeAddModal"
       @saved="onAddSaved"

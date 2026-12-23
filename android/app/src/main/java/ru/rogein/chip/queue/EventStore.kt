@@ -23,6 +23,10 @@ import ru.rogein.chip.parse.formatCpPenaltyMinutes
 import ru.rogein.chip.parse.isMarking
 import ru.rogein.chip.parse.isRogaine
 import ru.rogein.chip.parse.normalizeSportKind
+import ru.rogein.chip.parse.PUNCH_SFR
+import ru.rogein.chip.parse.defaultFinishCp
+import ru.rogein.chip.parse.defaultStartCp
+import ru.rogein.chip.parse.normalizePunchingSystem
 import ru.rogein.chip.parse.parseCpPenaltyMinutes
 import ru.rogein.chip.parse.resultSeconds
 import ru.rogein.chip.parse.sameCoursePack
@@ -116,6 +120,7 @@ data class EventSettings(
     val legendsJson: String = "",
     val awardGroupsJson: String = "",
     val cpPenaltyMinutes: List<Int> = emptyList(),
+    val punchingSystem: String = PUNCH_SFR,
 )
 
 data class EventPackDownload(
@@ -190,6 +195,7 @@ class EventStore(
         val prev = settingsNow()
         val prevSlug = prev.slug.trim()
         val nextSlug = next.slug.trim()
+        eventDao.upsertSetting(SettingEntity("punching_system", normalizePunchingSystem(next.punchingSystem)))
         eventDao.upsertSetting(SettingEntity("start_cp", next.startCp.toString()))
         eventDao.upsertSetting(SettingEntity("finish_cp", next.finishCp.toString()))
         eventDao.upsertSetting(SettingEntity("control_minutes", next.controlMinutes.toString()))
@@ -854,6 +860,7 @@ class EventStore(
         val current = settingsNow()
         saveSettings(
             current.copy(
+                punchingSystem = normalizePunchingSystem(pack.settings.punchingSystem),
                 startCp = pack.settings.startCp.takeIf { it > 0 } ?: current.startCp,
                 finishCp = pack.settings.finishCp.takeIf { it > 0 } ?: current.finishCp,
                 controlMinutes = pack.settings.controlMinutes.takeIf { it > 0 } ?: current.controlMinutes,
@@ -974,6 +981,11 @@ class EventStore(
         putIf("competition_date")
         putIf("title")
         putIf("sport_kind")
+        if (obj.has("punching_system") && !obj.isNull("punching_system")) {
+            eventDao.upsertSetting(
+                SettingEntity("punching_system", normalizePunchingSystem(obj.optString("punching_system"))),
+            )
+        }
         if (obj.has("cp_penalty_minutes") && !obj.isNull("cp_penalty_minutes")) {
             eventDao.upsertSetting(
                 SettingEntity(
@@ -1010,7 +1022,8 @@ class EventStore(
                 prev.competitionDate != next.competitionDate ||
                 prev.title != next.title ||
                 normalizeSportKind(prev.sportKind) != normalizeSportKind(next.sportKind) ||
-                prev.cpPenaltyMinutes != next.cpPenaltyMinutes
+                prev.cpPenaltyMinutes != next.cpPenaltyMinutes ||
+                normalizePunchingSystem(prev.punchingSystem) != normalizePunchingSystem(next.punchingSystem)
         if (!scoringChanged) return
         runCatching {
             journal.recordEventConfig(
@@ -1026,6 +1039,7 @@ class EventStore(
                 title = next.title.trim(),
                 sportKind = normalizeSportKind(next.sportKind),
                 cpPenaltyMinutes = next.cpPenaltyMinutes,
+                punchingSystem = normalizePunchingSystem(next.punchingSystem),
             )
         }
     }
@@ -1498,7 +1512,7 @@ class EventStore(
             finishCp: Int,
             corrections: List<CorrectionEntity>,
         ): Int = cpPenaltyByCp(logicalId, corrections)
-            .filterKeys { it != startCp && it != finishCp && it != CP_START && it != CP_FINISH }
+            .filterKeys { it != startCp && it != finishCp }
             .values
             .sum()
 
@@ -1510,7 +1524,7 @@ class EventStore(
         ): JSONArray {
             val arr = JSONArray()
             for ((cp, minutes) in cpPenaltyByCp(logicalId, corrections)
-                .filterKeys { it != startCp && it != finishCp && it != CP_START && it != CP_FINISH }
+                .filterKeys { it != startCp && it != finishCp }
             ) {
                 arr.put(JSONObject().put("cp", cp).put("minutes", minutes))
             }
@@ -1533,9 +1547,10 @@ class EventStore(
 
         private fun List<SettingEntity>.toSettings(): EventSettings {
             val map = associate { it.key to it.value }
+            val punchingSystem = normalizePunchingSystem(map["punching_system"])
             return EventSettings(
-                startCp = map["start_cp"]?.toIntOrNull() ?: CP_START,
-                finishCp = map["finish_cp"]?.toIntOrNull() ?: CP_FINISH,
+                startCp = map["start_cp"]?.toIntOrNull() ?: defaultStartCp(punchingSystem),
+                finishCp = map["finish_cp"]?.toIntOrNull() ?: defaultFinishCp(punchingSystem),
                 controlMinutes = map["control_minutes"]?.toIntOrNull() ?: 120,
                 penaltyPerMinute = map["penalty_per_minute"]?.toIntOrNull() ?: 1,
                 dqMinutes = map["dq_minutes"]?.toIntOrNull() ?: 15,
@@ -1561,6 +1576,7 @@ class EventStore(
                 legendsJson = map["cp_legends"].orEmpty(),
                 awardGroupsJson = map["award_groups"].orEmpty(),
                 cpPenaltyMinutes = parseCpPenaltyMinutes(map["cp_penalty_minutes"]),
+                punchingSystem = punchingSystem,
             )
         }
 

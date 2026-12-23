@@ -51,6 +51,16 @@ const emit = defineEmits<{
 
 const dialogOpen = ref(false);
 const dialogDraft = ref<AddToStartProtocolDraft | null>(null);
+const punchingSystem = ref<"sfr" | "sportiduino">("sfr");
+
+async function loadPunchingSystem() {
+  try {
+    const settings = await invoke<{ punching_system?: string }>("get_settings");
+    punchingSystem.value = settings.punching_system === "sportiduino" ? "sportiduino" : "sfr";
+  } catch {
+    punchingSystem.value = "sfr";
+  }
+}
 
 function fmtHms(totalSeconds: number) {
   const s = Math.max(0, totalSeconds | 0);
@@ -102,7 +112,8 @@ function hasFinishDump(row: NativeResultRow) {
   return row.finish_participant_id != null && row.finish_participant_id > 0;
 }
 
-function openAddToProtocol(row: NativeResultRow) {
+async function openAddToProtocol(row: NativeResultRow) {
+  await loadPunchingSystem();
   dialogDraft.value = {
     participant_id: row.participant_id,
     name: row.name,
@@ -253,6 +264,8 @@ function onSaved() {
       :open="dialogOpen"
       :busy="busy"
       :initial="dialogDraft"
+      :is-orient="isOrient"
+      :is-sfr="punchingSystem !== 'sportiduino'"
       title="Добавить в протокол"
       @close="closeDialog"
       @saved="onSaved"

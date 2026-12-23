@@ -25,6 +25,23 @@ class EventPackJsonTest {
             """{"sport":"orient","title":"Старт","mapScaleDenominator":4000}""",
         )
         assertEquals(4000, pack.mapScaleDenominator)
+        assertEquals(PUNCH_SFR, pack.settings.punchingSystem)
+        assertEquals(241, pack.settings.startCp)
+        assertEquals(240, pack.settings.finishCp)
+    }
+
+    @Test
+    fun eventPackReadsSportiduinoStations() {
+        val pack = parseEventPackJson(
+            """
+            {"sport":"orient","title":"Старт","settings":{
+              "punchingSystem":"sportiduino","startCp":240,"finishCp":245
+            }}
+            """.trimIndent(),
+        )
+        assertEquals(PUNCH_SPORTIDUINO, pack.settings.punchingSystem)
+        assertEquals(240, pack.settings.startCp)
+        assertEquals(245, pack.settings.finishCp)
     }
 
     @Test

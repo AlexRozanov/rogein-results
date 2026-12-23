@@ -17,6 +17,7 @@ type NativeSettings = {
   competition_date: string;
   competition_start_time: string;
   sport_kind: SportKind;
+  punching_system?: "sfr" | "sportiduino";
 };
 
 type StepId = "sport" | "start" | "legends" | "settings" | "courses" | "finish";
@@ -260,6 +261,7 @@ async function saveSettings(form: NativeSettings) {
       competitionDate: String(form.competition_date || "").trim(),
       competitionStartTime: String(form.competition_start_time || "").trim(),
       sportKind: sportKind.value,
+      punchingSystem: form.punching_system === "sportiduino" ? "sportiduino" : "sfr",
     });
     stepDone.value.settings = true;
     emit("status", "Общие настройки сохранены.");

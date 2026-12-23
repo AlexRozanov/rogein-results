@@ -992,6 +992,7 @@ fn set_settings(
     competition_date: Option<String>,
     competition_start_time: Option<String>,
     sport_kind: Option<String>,
+    punching_system: Option<String>,
 ) -> Result<Settings, String> {
     let _guard = state
         .db_lock
@@ -1009,6 +1010,7 @@ fn set_settings(
         competition_date,
         competition_start_time,
         sport_kind,
+        punching_system,
     )
 }
 

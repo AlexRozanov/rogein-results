@@ -25,6 +25,7 @@ type NativeSettings = {
   competition_start_time: string;
   sport_kind: SportKind;
   cp_penalty_minutes?: number[];
+  punching_system?: "sfr" | "sportiduino";
 };
 
 type FormatOption = {
@@ -92,6 +93,7 @@ async function saveGlobal(form: NativeSettings) {
       competitionDate: String(form.competition_date || "").trim(),
       competitionStartTime: String(form.competition_start_time || "").trim(),
       sportKind: form.sport_kind,
+      punchingSystem: form.punching_system === "sportiduino" ? "sportiduino" : "sfr",
     });
     const updated = await invoke<NativeSettings>("set_cp_penalty_minutes", {
       minutes: form.sport_kind === "marking" ? form.cp_penalty_minutes ?? [] : [],

@@ -73,8 +73,9 @@ class ChipQueueRepository(
 
     suspend fun applyRogaineEventPack(pack: EventPackFile, replace: Boolean): String {
         packSlugConflict(event.settingsNow().slug, pack.slug)?.let { error(it) }
-        startList.applyEventPack(pack, replace)
         event.applyPackMeta(pack)
+        startList.applyEventPack(pack, replace)
+        startList.rewriteChipsIfSfr()
         publishProtocolSnapshot()
         return eventPackLoadedMessage(pack)
     }
@@ -692,6 +693,36 @@ class ChipQueueRepository(
                 applyCpPenaltyMinutes = { minutes ->
                     val cur = event.settingsNow()
                     event.saveSettings(cur.copy(cpPenaltyMinutes = minutes))
+                },
+                punchingSystem = { event.settingsNow().punchingSystem },
+                applyPunchingSettings = { system, startCp, finishCp ->
+                    val cur = event.settingsNow()
+                    val nextSystem = ru.rogein.chip.parse.normalizePunchingSystem(system)
+                    val start: Int
+                    val finish: Int
+                    if (startCp != null && finishCp != null) {
+                        start = startCp
+                        finish = finishCp
+                    } else if (nextSystem != ru.rogein.chip.parse.normalizePunchingSystem(cur.punchingSystem)) {
+                        val swapped = ru.rogein.chip.parse.stationsAfterSystemChange(
+                            cur.punchingSystem,
+                            nextSystem,
+                            cur.startCp,
+                            cur.finishCp,
+                        )
+                        start = startCp ?: swapped.first
+                        finish = finishCp ?: swapped.second
+                    } else {
+                        start = startCp ?: cur.startCp
+                        finish = finishCp ?: cur.finishCp
+                    }
+                    event.saveSettings(
+                        cur.copy(
+                            punchingSystem = nextSystem,
+                            startCp = start,
+                            finishCp = finish,
+                        ),
+                    )
                 },
             )
             val fieldSync = FieldSyncEngine(

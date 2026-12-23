@@ -108,6 +108,7 @@ import ru.rogein.chip.parse.TestCoursePlan
 import ru.rogein.chip.parse.field.FieldSyncMode
 import ru.rogein.chip.parse.field.FieldSyncRole
 import ru.rogein.chip.parse.isRogaine
+import ru.rogein.chip.parse.isSportiduinoPunching
 import ru.rogein.chip.parse.nextAfterMaxLogicalId
 import ru.rogein.chip.parse.nextFreeTeamId
 import ru.rogein.chip.parse.parseDaySeconds
@@ -167,6 +168,8 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
     val selectedId by viewModel.selectedId.collectAsStateWithLifecycle()
     val addingNew by viewModel.addingNew.collectAsStateWithLifecycle()
     val newNumber by viewModel.newNumber.collectAsStateWithLifecycle()
+    val newChipNumber by viewModel.newChipNumber.collectAsStateWithLifecycle()
+    val frostChipPad by viewModel.frostChipPad.collectAsStateWithLifecycle()
     val newName by viewModel.newName.collectAsStateWithLifecycle()
     val newCourse by viewModel.newCourse.collectAsStateWithLifecycle()
     val newGender by viewModel.newGender.collectAsStateWithLifecycle()
@@ -303,6 +306,9 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                     selectedId = selectedId,
                     addingNew = addingNew,
                     newNumber = newNumber,
+                    newChipNumber = newChipNumber,
+                    frostChipPad = frostChipPad,
+                    punchingSystem = settings.punchingSystem,
                     newName = newName,
                     newCourse = newCourse,
                     extraCourse = extraCourse,
@@ -325,6 +331,8 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                     onDeleteQueued = viewModel::deleteQueued,
                     liveReady = EventStore.liveReady(settings),
                     sportKind = settings.sportKind,
+                    startCp = settings.startCp,
+                    finishCp = settings.finishCp,
                     frost = settings.issueMode == ISSUE_MODE_FROST,
                     chipLog = chipMemoryLog,
                     chipStationLabel = chipStationLabel,
@@ -343,6 +351,7 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                     selected = selected,
                     addingNew = addingNew,
                     newNumber = newNumber,
+                    newChipNumber = newChipNumber,
                     newName = newName,
                     newCourse = newCourse,
                     newGender = newGender,
@@ -352,7 +361,9 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                     onSelect = hideKeyboardOnSelect,
                     onNew = viewModel::startNewPerson,
                     onClearSelection = viewModel::clearSelection,
+                    punchingSystem = settings.punchingSystem,
                     onNewNumber = viewModel::onNewNumber,
+                    onNewChipNumber = viewModel::onNewChipNumber,
                     onNewName = viewModel::onNewName,
                     onNewCourse = viewModel::onNewCourse,
                     onNewGender = viewModel::onNewGender,
@@ -940,6 +951,9 @@ private fun ChipSection(
     selectedId: Int?,
     addingNew: Boolean,
     newNumber: String,
+    newChipNumber: String,
+    frostChipPad: Boolean,
+    punchingSystem: String,
     newName: String,
     newCourse: String,
     extraCourse: String,
@@ -962,6 +976,8 @@ private fun ChipSection(
     onDeleteQueued: (String) -> Unit,
     liveReady: Boolean,
     sportKind: String,
+    startCp: Int,
+    finishCp: Int,
     frost: Boolean,
     chipLog: ChipMemoryLog?,
     onShareChipLog: () -> Unit,
@@ -1020,6 +1036,9 @@ private fun ChipSection(
                 courses = courses.map { it.name },
                 addingNew = addingNew,
                 newNumber = newNumber,
+                newChipNumber = newChipNumber,
+                frostChipPad = frostChipPad,
+                punchingSystem = punchingSystem,
                 newName = newName,
                 newCourse = newCourse,
                 extraCourse = extraCourse,
@@ -1031,6 +1050,11 @@ private fun ChipSection(
                 onSelect = hideKeyboardOnSelect,
                 onClearSelection = viewModel::clearSelection,
                 onNewNumber = viewModel::onNewNumber,
+                onNewChipNumber = viewModel::onNewChipNumber,
+                onFrostPad = viewModel::onFrostPad,
+                onFrostBackspace = viewModel::onFrostBackspace,
+                onFrostChipPad = viewModel::setFrostChipPad,
+                onSaveSportiduinoIssue = viewModel::saveSportiduinoIssue,
                 onNewName = viewModel::onNewName,
                 onNewCourse = viewModel::onNewCourse,
                 onNewTeamWith = viewModel::onNewTeamWith,
@@ -1061,6 +1085,8 @@ private fun ChipSection(
                 chipReady = chipReady,
                 busy = busy,
                 sportKind = sportKind,
+                startCp = startCp,
+                finishCp = finishCp,
                 chipLog = chipLog,
                 chipStationLabel = chipStationLabel,
                 onTestCourse = viewModel::onTestCourse,
@@ -1156,6 +1182,9 @@ private fun IssuePanel(
     courses: List<String>,
     addingNew: Boolean,
     newNumber: String,
+    newChipNumber: String = "",
+    frostChipPad: Boolean = false,
+    punchingSystem: String = "sfr",
     newName: String,
     newCourse: String,
     extraCourse: String,
@@ -1167,6 +1196,11 @@ private fun IssuePanel(
     onSelect: (Int) -> Unit,
     onClearSelection: () -> Unit,
     onNewNumber: (String) -> Unit,
+    onNewChipNumber: (String) -> Unit = {},
+    onFrostPad: (String) -> Unit = onNewNumber,
+    onFrostBackspace: () -> Unit = {},
+    onFrostChipPad: (Boolean) -> Unit = {},
+    onSaveSportiduinoIssue: () -> Unit = {},
     onNewName: (String) -> Unit,
     onNewCourse: (String) -> Unit,
     onNewTeamWith: (String) -> Unit,
@@ -1203,6 +1237,7 @@ private fun IssuePanel(
     val nextAfterMaxId = nextAfterMaxLogicalId(usedIds)
     val nextTeamId = nextFreeTeamId(usedTeamIds)
     val rogaine = isRogaine(sportKind)
+    val sportiduino = isSportiduinoPunching(punchingSystem)
     val courseTitle = if (rogaine) "Формат" else "Дистанция"
     val laterHint = if (rogaine) {
         "Формат можно указать сейчас или после выдачи."
@@ -1214,6 +1249,8 @@ private fun IssuePanel(
         IssuePersonEditor(
             selected = selected,
             newNumber = newNumber,
+            newChipNumber = newChipNumber,
+            sportiduino = sportiduino,
             newName = newName,
             newCourse = newCourse,
             extraCourse = extraCourse,
@@ -1224,6 +1261,8 @@ private fun IssuePanel(
             rogaine = rogaine,
             courseTitle = courseTitle,
             laterHint = laterHint,
+            onNewChipNumber = onNewChipNumber,
+            onSaveSportiduinoIssue = onSaveSportiduinoIssue,
             onNewName = onNewName,
             onNewCourse = onNewCourse,
             onNewTeamWith = onNewTeamWith,
@@ -1243,6 +1282,61 @@ private fun IssuePanel(
     ) {
         val shown = people
         if (!frost) {
+            if (sportiduino) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = newNumber,
+                        onValueChange = onNewNumber,
+                        singleLine = true,
+                        label = { Text("Старт") },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Next,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(numberFocus),
+                    )
+                    OutlinedTextField(
+                        value = newChipNumber,
+                        onValueChange = onNewChipNumber,
+                        singleLine = true,
+                        label = { Text("Номер чипа") },
+                        placeholder = { Text("как старт") },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        onClick = { nextAfterMaxId?.let { onNewNumber(it.toString()) } },
+                        enabled = nextAfterMaxId != null,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Номер после самого большого")
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = onQuery,
+                        singleLine = true,
+                        label = { Text("Фамилия") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(onClick = onSaveSportiduinoIssue) { Text("Записать") }
+                }
+            } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1277,6 +1371,7 @@ private fun IssuePanel(
                     modifier = Modifier.weight(0.52f),
                 )
             }
+            }
         }
         PersonHits(
             people = shown,
@@ -1286,9 +1381,10 @@ private fun IssuePanel(
             emptyText = if (!frost) {
                 if (searching) "Никого не найдено" else "Протокол пуст"
             } else {
-                frostEmptyText(searching = searching, number = newNumber)
+                frostEmptyText(searching = searching, number = newNumber, sportiduino = sportiduino)
             },
             gloveTarget = frost,
+            showChip = sportiduino,
             onSelect = onSelect,
             header = if (!frost) {
                 null
@@ -1296,7 +1392,14 @@ private fun IssuePanel(
                 {
                     FrostIssueEntry(
                         newNumber = newNumber,
+                        newChipNumber = newChipNumber,
+                        frostChipPad = frostChipPad,
+                        sportiduino = sportiduino,
                         onNewNumber = onNewNumber,
+                        onFrostPad = onFrostPad,
+                        onFrostBackspace = onFrostBackspace,
+                        onFrostChipPad = onFrostChipPad,
+                        onSaveSportiduinoIssue = onSaveSportiduinoIssue,
                         nextNumber = nextAfterMaxId?.toString(),
                         searchOpen = searchOpen || searching,
                         query = query,
@@ -1321,6 +1424,8 @@ private fun IssuePanel(
 private fun IssuePersonEditor(
     selected: StartPerson?,
     newNumber: String,
+    newChipNumber: String,
+    sportiduino: Boolean,
     newName: String,
     newCourse: String,
     extraCourse: String,
@@ -1331,6 +1436,8 @@ private fun IssuePersonEditor(
     rogaine: Boolean,
     courseTitle: String,
     laterHint: String,
+    onNewChipNumber: (String) -> Unit,
+    onSaveSportiduinoIssue: () -> Unit,
     onNewName: (String) -> Unit,
     onNewCourse: (String) -> Unit,
     onNewTeamWith: (String) -> Unit,
@@ -1350,9 +1457,33 @@ private fun IssuePersonEditor(
         onClose = onClose,
         modifier = modifier,
     ) {
+        if (sportiduino) {
+            OutlinedTextField(
+                value = newChipNumber,
+                onValueChange = onNewChipNumber,
+                singleLine = true,
+                label = { Text("Номер чипа") },
+                placeholder = { Text("Если пусто — как стартовый номер") },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+                onClick = onSaveSportiduinoIssue,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Записать") }
+        }
         if (selected == null) {
             Text(
-                if (rogaine) {
+                if (sportiduino) {
+                    if (rogaine) {
+                        "Укажите номер чипа и нажмите «Записать». ФИО и формат можно указать сейчас или позже."
+                    } else {
+                        "Укажите номер чипа и нажмите «Записать». ФИО и дистанцию можно указать сейчас или позже."
+                    }
+                } else if (rogaine) {
                     "Приложите чип — номер запишется, участник появится в протоколе. ФИО и формат можно указать сейчас или позже."
                 } else {
                     "Приложите чип — номер запишется, участник появится в протоколе. ФИО и дистанцию можно указать сейчас или позже."
@@ -1776,6 +1907,8 @@ private fun TestsPanel(
     chipReady: Boolean,
     busy: Boolean,
     sportKind: String,
+    startCp: Int = CP_START,
+    finishCp: Int = CP_FINISH,
     chipLog: ChipMemoryLog?,
     chipStationLabel: String? = null,
     onTestCourse: (String) -> Unit,
@@ -1791,7 +1924,7 @@ private fun TestsPanel(
     val courseNames = courses.map { it.name }
     val currentCourse = courses.find { it.name.equals(testCourse, ignoreCase = true) }
     val currentControls = currentCourse?.controls.orEmpty()
-        .filter { it != CP_START && it != CP_FINISH }
+        .filter { it != startCp && it != finishCp }
     val controlsLabel = if (currentCourse != null && currentControls.isNotEmpty()) {
         TestCoursePlan.formatControlsLabel(currentCourse.controls, currentCourse.randomOrder)
     } else {
@@ -2010,7 +2143,14 @@ private fun StatusStrip(text: String, onDismiss: () -> Unit) {
 @Composable
 private fun FrostIssueEntry(
     newNumber: String,
+    newChipNumber: String = "",
+    frostChipPad: Boolean = false,
+    sportiduino: Boolean = false,
     onNewNumber: (String) -> Unit,
+    onFrostPad: (String) -> Unit = onNewNumber,
+    onFrostBackspace: () -> Unit = {},
+    onFrostChipPad: (Boolean) -> Unit = {},
+    onSaveSportiduinoIssue: () -> Unit = {},
     nextNumber: String?,
     searchOpen: Boolean,
     query: String,
@@ -2019,13 +2159,41 @@ private fun FrostIssueEntry(
     onSearch: () -> Unit,
     onCloseSearch: () -> Unit,
 ) {
+    val padWritesChip = sportiduino && frostChipPad
+    val activeValue = if (padWritesChip) newChipNumber else newNumber
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (sportiduino) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FrostFieldPad(
+                label = "Старт",
+                value = newNumber,
+                selected = !frostChipPad,
+                onClick = { onFrostChipPad(false) },
+                modifier = Modifier.weight(1f),
+            )
+            FrostFieldPad(
+                label = "Чип",
+                value = newChipNumber,
+                selected = frostChipPad,
+                onClick = { onFrostChipPad(true) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Button(
+            onClick = onSaveSportiduinoIssue,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Записать") }
+    } else {
     Text(
         text = newNumber.ifBlank { "Номер" },
         color = if (newNumber.isBlank()) Color(0xFF5C5C5C) else Color.Black,
         style = MaterialTheme.typography.headlineMedium,
         fontFamily = FontFamily.Monospace,
     )
+    }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val current = ((maxWidth - 16.dp) / 3 + 56.dp) / 2
         val fitted = (maxWidth - 24.dp) / 4
@@ -2047,18 +2215,27 @@ private fun FrostIssueEntry(
                                 label = "Следующий",
                                 compact = true,
                                 enabled = nextNumber != null,
-                                onClick = { nextNumber?.let(onNewNumber) },
+                                onClick = {
+                                    nextNumber?.let(onNewNumber)
+                                    onFrostChipPad(false)
+                                },
                             )
                             "⌫" -> FrostPadKey(
                                 side = side,
                                 label = "⌫",
-                                enabled = newNumber.isNotEmpty(),
-                                onClick = { onNewNumber(newNumber.dropLast(1)) },
+                                enabled = activeValue.isNotEmpty(),
+                                onClick = {
+                                    if (sportiduino) onFrostBackspace()
+                                    else onNewNumber(newNumber.dropLast(1))
+                                },
                             )
                             else -> FrostPadKey(
                                 side = side,
                                 label = key,
-                                onClick = { onNewNumber(newNumber + key) },
+                                onClick = {
+                                    if (sportiduino) onFrostPad(key)
+                                    else onNewNumber(newNumber + key)
+                                },
                             )
                         }
                     }
@@ -2089,6 +2266,35 @@ private fun FrostIssueEntry(
 }
 
 @Composable
+private fun FrostFieldPad(
+    label: String,
+    value: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(if (selected) Cream else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        Text(
+            label,
+            color = Color(0xFF5C5C5C),
+            style = MaterialTheme.typography.labelMedium,
+        )
+        Text(
+            text = value.ifBlank { "—" },
+            color = if (value.isBlank()) Color(0xFF5C5C5C) else Color.Black,
+            style = MaterialTheme.typography.headlineMedium,
+            fontFamily = FontFamily.Monospace,
+        )
+    }
+}
+
+@Composable
 private fun FrostPadKey(
     side: Dp,
     label: String,
@@ -2114,9 +2320,15 @@ private fun FrostPadKey(
     }
 }
 
-private fun frostEmptyText(searching: Boolean, number: String): String {
+private fun frostEmptyText(searching: Boolean, number: String, sportiduino: Boolean = false): String {
     if (searching) return "Никого не найдено"
-    if (number.isNotEmpty()) return "Такого номера нет. Приложите чип — участник появится в протоколе."
+    if (number.isNotEmpty()) {
+        return if (sportiduino) {
+            "Такого номера нет. Нажмите «Записать» — участник появится в протоколе."
+        } else {
+            "Такого номера нет. Приложите чип — участник появится в протоколе."
+        }
+    }
     return "Протокол пуст"
 }
 
@@ -2130,6 +2342,7 @@ private fun PersonHits(
     modifier: Modifier = Modifier,
     emptyCourseLabel: String = "без дистанции",
     gloveTarget: Boolean = false,
+    showChip: Boolean = false,
     header: (@Composable () -> Unit)? = null,
 ) {
     val finishedById = remember(items) {
@@ -2162,6 +2375,7 @@ private fun PersonHits(
                 onClick = { onSelect(person.id) },
                 emptyCourseLabel = emptyCourseLabel,
                 gloveTarget = gloveTarget,
+                showChip = showChip,
             )
         }
     }

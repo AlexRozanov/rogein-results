@@ -400,6 +400,7 @@ class FieldJournal(
         legendsJson: String? = null,
         mapPointsJson: String? = null,
         cpPenaltyMinutes: List<Int>? = null,
+        punchingSystem: String? = null,
     ): FieldOpEnvelope = append(
         type = FieldOpType.EVENT_CONFIG,
         payloadJson = eventConfigPayloadJson(
@@ -418,6 +419,7 @@ class FieldJournal(
             legendsJson = legendsJson,
             mapPointsJson = mapPointsJson,
             cpPenaltyMinutes = cpPenaltyMinutes,
+            punchingSystem = punchingSystem,
         ),
         eventSlug = eventSlug,
     )

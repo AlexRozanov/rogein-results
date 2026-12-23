@@ -57,6 +57,8 @@ class StartListStore(
     private val applyMapGeometry: suspend (Int?, Map<Int, Pair<Double, Double>>) -> Unit = { _, _ -> },
     private val applyExclusions: suspend (List<EventPackExclusionFile>) -> Unit = {},
     private val applyCpPenaltyMinutes: suspend (List<Int>) -> Unit = {},
+    private val punchingSystem: suspend () -> String = { ru.rogein.chip.parse.PUNCH_SFR },
+    private val applyPunchingSettings: suspend (String, Int?, Int?) -> Unit = { _, _, _ -> },
 ) {
     val people: Flow<List<StartPerson>> = dao.observePeople().map { rows -> rows.map { it.toPerson() } }
     val courses: Flow<List<StartCourse>> = dao.observeCourses().map { rows ->
@@ -105,6 +107,7 @@ class StartListStore(
         val pack = loaded.pack ?: return loaded.error.orEmpty()
         usbSportMismatch(pack.sport, sport)?.let { return it }
         rejectPackSlug(pack.slug)?.let { return it }
+        applyStartPackPunching(pack)
         applyPeople(pack, replace)
         applyStartPackGeometry(pack)
         applyStartPackExclusions(pack)
@@ -131,6 +134,12 @@ class StartListStore(
 
     suspend fun applyEventPack(pack: EventPackFile, replace: Boolean) {
         rejectPackSlug(pack.slug)?.let { error(it) }
+        applyPunchingSettings(
+            pack.settings.punchingSystem,
+            pack.settings.startCp.takeIf { it > 0 },
+            pack.settings.finishCp.takeIf { it > 0 },
+        )
+        rewriteChipsIfSfr()
         val formatNames = linkedSetOf<String>()
         pack.formats.forEach { formatNames += it.name }
         pack.people.map { it.format.trim() }.filter { it.isNotEmpty() }.forEach { formatNames += it }
@@ -216,10 +225,25 @@ class StartListStore(
         applyCpPenaltyMinutes(minutes)
     }
 
+    private suspend fun applyStartPackPunching(pack: StartPack) {
+        applyPunchingSettings(pack.punchingSystem, pack.startCp, pack.finishCp)
+        rewriteChipsIfSfr()
+    }
+
+    suspend fun rewriteChipsIfSfr() {
+        if (!ru.rogein.chip.parse.isSfrPunching(punchingSystem())) return
+        for (person in dao.listPeople()) {
+            if (person.chipNumber != person.logicalId) {
+                dao.upsertPerson(person.copy(chipNumber = person.logicalId))
+            }
+        }
+    }
+
     suspend fun loadCoursesFromUsb(replace: Boolean): String {
         val loaded = openUsbPack()
         val pack = loaded.pack ?: return loaded.error.orEmpty()
         rejectPackSlug(pack.slug)?.let { return it }
+        applyStartPackPunching(pack)
         applyCourses(pack, replace)
         applyStartPackGeometry(pack)
         applyStartPackExclusions(pack)
@@ -236,6 +260,7 @@ class StartListStore(
 
     suspend fun merge(pack: StartPack) {
         rejectPackSlug(pack.slug)?.let { error(it) }
+        applyStartPackPunching(pack)
         applyCourses(pack, replace = true)
         applyPeople(pack, replace = true)
         applyStartPackGeometry(pack)
@@ -803,6 +828,7 @@ class StartListStore(
         extraCourses: List<String> = emptyList(),
         gender: String? = null,
         birthDate: String? = null,
+        chipNumber: Int = 0,
     ) {
         val existing = dao.person(id)
         val union = linkedSetOf<String>()
@@ -814,6 +840,7 @@ class StartListStore(
         val savedCourse = course.trim()
         val savedGender = gender ?: existing?.gender.orEmpty()
         val savedBirth = birthDate ?: existing?.birthDate.orEmpty()
+        val savedChip = chipFor(id, chipNumber, existing)
         dao.upsertPerson(
             StartPersonEntity(
                 logicalId = id,
@@ -828,10 +855,11 @@ class StartListStore(
                 birthDate = savedBirth,
                 teamId = existing?.teamId ?: 0,
                 issuedUid = existing?.issuedUid.orEmpty(),
-                chipNumber = chipFor(id, 0, existing),
+                chipNumber = savedChip,
             ),
         )
-        rememberPersonUpsert(id, savedName, savedGender, savedBirth, savedCourse, courses, chipFor(id, 0, existing))
+        rememberPersonUpsert(id, savedName, savedGender, savedBirth, savedCourse, courses, savedChip)
+        requireStoredChipNumbersUnique()
     }
 
     suspend fun joinTeam(id: Int, otherId: Int): Int {
@@ -1092,7 +1120,8 @@ class StartListStore(
         }
     }
 
-    private fun chipFor(startId: Int, requested: Int, existing: StartPersonEntity?): Int {
+    private suspend fun chipFor(startId: Int, requested: Int, existing: StartPersonEntity?): Int {
+        if (ru.rogein.chip.parse.isSfrPunching(punchingSystem())) return startId
         return when {
             requested > 0 -> requested
             existing != null && existing.chipNumber > 0 -> existing.chipNumber
