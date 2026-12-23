@@ -152,6 +152,7 @@ class ChipQueueRepository(
                 ackedAt = null,
                 personName = personName,
                 courseName = course,
+                punchingSystem = ru.rogein.chip.parse.normalizePunchingSystem(dump.punchingSystem),
             ),
         )
         if (dump.punches.isNotEmpty()) {
@@ -320,6 +321,7 @@ class ChipQueueRepository(
                 personName = person.name.ifBlank { target?.personName.orEmpty() }.ifBlank { "№ $targetLogicalId" },
                 courseName = target?.courseName?.ifBlank { null }
                     ?: source.courseName.ifBlank { person.currentCourse },
+                punchingSystem = target?.punchingSystem ?: source.punchingSystem,
             ),
         )
         event.clearDidNotFinish(targetLogicalId)
@@ -369,6 +371,7 @@ class ChipQueueRepository(
                 ackedAt = null,
                 personName = person.name.ifBlank { current?.personName.orEmpty() }.ifBlank { "№ $logicalId" },
                 courseName = current?.courseName?.ifBlank { null } ?: person.currentCourse,
+                punchingSystem = current?.punchingSystem ?: "sfr",
             ),
         )
         event.setDidNotFinish(logicalId)
@@ -664,6 +667,7 @@ class ChipQueueRepository(
                     ChipQueueDatabase.MIGRATION_11_12,
                     ChipQueueDatabase.MIGRATION_12_13,
                     ChipQueueDatabase.MIGRATION_13_14,
+                    ChipQueueDatabase.MIGRATION_14_15,
                 )
                 .build()
             val fieldJournal = FieldJournal.create(appContext, db.fieldJournalDao())

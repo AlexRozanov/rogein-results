@@ -21,6 +21,7 @@ data class ChipDump(
     val blockOrder: BlockOrder,
     val pointerEnd: Int?,
     val blockCount: Int,
+    val punchingSystem: String = PUNCH_SFR,
 ) {
     fun hasPunch(cp: Int): Boolean = punches.any { it.cp == cp }
 

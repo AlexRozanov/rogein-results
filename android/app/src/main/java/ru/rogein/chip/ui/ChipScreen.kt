@@ -108,7 +108,9 @@ import ru.rogein.chip.parse.TestCoursePlan
 import ru.rogein.chip.parse.field.FieldSyncMode
 import ru.rogein.chip.parse.field.FieldSyncRole
 import ru.rogein.chip.parse.isRogaine
+import ru.rogein.chip.parse.isSfrPunching
 import ru.rogein.chip.parse.isSportiduinoPunching
+import ru.rogein.chip.parse.punchingSystemLabel
 import ru.rogein.chip.parse.nextAfterMaxLogicalId
 import ru.rogein.chip.parse.nextFreeTeamId
 import ru.rogein.chip.parse.parseDaySeconds
@@ -770,8 +772,11 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
         val typed = identityNumber.toIntOrNull()
         val known = typed != null && people.any { it.id == typed || it.chipNumber == typed }
         val punchNote = "${prompt.dump.punches.size} отметок прочитано."
+        val sportiduinoChip = isSportiduinoPunching(prompt.dump.punchingSystem)
         val reason = if (prompt.chipNumber == null) {
-            "На чипе нет логического номера."
+            if (sportiduinoChip) "На чипе нет номера чипа." else "На чипе нет логического номера."
+        } else if (sportiduinoChip) {
+            "Чип ${prompt.chipNumber} нет в стартовом протоколе."
         } else {
             "№ ${prompt.chipNumber} нет в стартовом протоколе."
         }
@@ -2501,7 +2506,12 @@ private fun QueueCard(item: QueuedChipEntity, onClick: () -> Unit) {
                 Text(item.courseName)
             }
             Text("${item.punchCount} отметок · ${item.firstTime ?: "—"} – ${item.lastTime ?: "—"}")
-            ChipCellLog.hintFromRawHex(item.rawHex)?.let { hint ->
+            Text(
+                punchingSystemLabel(item.punchingSystem),
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.Gray,
+            )
+            ChipCellLog.hintFromRawHex(item.rawHex)?.takeIf { isSfrPunching(item.punchingSystem) }?.let { hint ->
                 Text(
                     "Проверьте чип: $hint. Полный лог — вкладка «Тесты».",
                     color = Warn,

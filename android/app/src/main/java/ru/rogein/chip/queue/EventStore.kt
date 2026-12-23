@@ -1323,7 +1323,8 @@ class EventStore(
                     punches = punches,
                     calc = calc,
                     place = null,
-                    chipHint = ChipCellLog.hintFromRawHex(item.rawHex),
+                    chipHint = ChipCellLog.hintFromRawHex(item.rawHex)
+                        ?.takeIf { ru.rogein.chip.parse.isSfrPunching(item.punchingSystem) },
                     teamId = if (rogaine) person?.teamId ?: 0 else 0,
                     numberConflict = item.id in conflictIds,
                 )

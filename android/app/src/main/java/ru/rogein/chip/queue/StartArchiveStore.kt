@@ -341,7 +341,8 @@ private fun EventSnapshot.toJson(): String {
                 .put("createdAt", chip.createdAt)
                 .put("ackedAt", chip.ackedAt ?: JSONObject.NULL)
                 .put("personName", chip.personName)
-                .put("courseName", chip.courseName),
+                .put("courseName", chip.courseName)
+                .put("punchingSystem", chip.punchingSystem),
         )
     }
     root.put("chips", chipsJson)
@@ -439,6 +440,7 @@ private fun decodePayload(json: String): EventSnapshot {
             ackedAt = if (obj.isNull("ackedAt")) null else obj.optLong("ackedAt"),
             personName = obj.optString("personName"),
             courseName = obj.optString("courseName"),
+            punchingSystem = obj.optString("punchingSystem").ifBlank { PUNCH_SFR },
         )
     }
     val corrections = jsonObjects(root.optJSONArray("corrections")).map { obj ->

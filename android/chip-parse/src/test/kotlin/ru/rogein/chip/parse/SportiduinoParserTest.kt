@@ -27,6 +27,11 @@ class SportiduinoParserTest {
             listOf(31, 34, 89, 112, 124, 110, 53, 111, 87, 109, 123, 57, 86, 55, 40, 100, 245),
             dump.punches.map { it.cp },
         )
+        val chipDump = dump.toChipDump()
+        assertEquals(18428, chipDump.logicalId)
+        assertEquals(PUNCH_SPORTIDUINO, chipDump.punchingSystem)
+        assertEquals(245, chipDump.punches.last().cp)
+        assertEquals("18:47:25", chipDump.punches.last().time)
     }
 
     @Test

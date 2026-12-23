@@ -8,6 +8,8 @@ import android.media.AudioManager
 import android.media.ToneGenerator
 import android.nfc.NfcAdapter
 import android.nfc.Tag
+import android.nfc.tech.MifareUltralight
+import android.nfc.tech.NfcV
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -32,6 +34,7 @@ import androidx.core.content.getSystemService
 import androidx.core.os.bundleOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.rogein.chip.nfc.Iso15693MemoryReader
+import ru.rogein.chip.nfc.NtagUltralightReader
 import ru.rogein.chip.nfc.formatUid
 import ru.rogein.chip.parse.BlockOrder
 import ru.rogein.chip.parse.Punch
@@ -61,6 +64,7 @@ class MainActivity : ComponentActivity() {
     }
     private var nfcAdapter: NfcAdapter? = null
     private val reader = Iso15693MemoryReader()
+    private val ntagReader = NtagUltralightReader()
     private val nfcLock = Any()
     private val io = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
@@ -151,7 +155,7 @@ class MainActivity : ComponentActivity() {
             io.execute {
                 val present = synchronized(nfcLock) {
                     if (sessionTag !== tag) return@execute
-                    reader.probe(tag)
+                    probeChip(tag)
                 }
                 handler.post {
                     if (sessionTag !== tag) return@post
@@ -246,6 +250,9 @@ class MainActivity : ComponentActivity() {
                 val tag = sessionTag ?: error("Чип убран")
                 return try {
                     synchronized(nfcLock) {
+                        if (MifareUltralight.get(tag) != null && NfcV.get(tag) == null) {
+                            error("Полный дамп пока только для чипа SFR")
+                        }
                         formatUid(tag.id) to reader.readAllBlocks(tag)
                     }
                 } catch (e: Exception) {
@@ -346,7 +353,8 @@ class MainActivity : ComponentActivity() {
         nfcAdapter?.enableReaderMode(
             this,
             ::onTag,
-            NfcAdapter.FLAG_READER_NFC_V or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,
+            NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_V or
+                NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,
             bundleOf(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY to 250),
         )
     }
@@ -399,24 +407,35 @@ class MainActivity : ComponentActivity() {
                 val uid = formatUid(tag.id)
                 val mode = viewModel.mode.value
                 val checkingCourse = viewModel.courseCheckOn.value
-                val (blocks, declared) = synchronized(nfcLock) {
-                    when {
-                        checkingCourse || mode == ChipMode.Finish -> {
-                            val read = reader.readFinish(tag)
-                            read.blocks to read.blockCount
-                        }
-                        mode == ChipMode.Station || mode == ChipMode.Tests -> {
-                            val read = reader.readHeader(tag)
-                            read.blocks to read.blockCount
-                        }
-                        else -> reader.readAllBlocks(tag) to null
+                val ntag = MifareUltralight.get(tag) != null && NfcV.get(tag) == null
+                if (ntag) {
+                    val pages = synchronized(nfcLock) { ntagReader.readFinish(tag).pages }
+                    sessionTag = tag
+                    misses = 0
+                    runOnUiThread {
+                        viewModel.onSportiduinoPages(uid, pages)
+                        handler.postDelayed(presenceTick, PRESENCE_MS)
                     }
-                }
-                sessionTag = tag
-                misses = 0
-                runOnUiThread {
-                    viewModel.onChipBlocks(uid, blocks, declared)
-                    handler.postDelayed(presenceTick, PRESENCE_MS)
+                } else {
+                    val (blocks, declared) = synchronized(nfcLock) {
+                        when {
+                            checkingCourse || mode == ChipMode.Finish -> {
+                                val read = reader.readFinish(tag)
+                                read.blocks to read.blockCount
+                            }
+                            mode == ChipMode.Station || mode == ChipMode.Tests -> {
+                                val read = reader.readHeader(tag)
+                                read.blocks to read.blockCount
+                            }
+                            else -> reader.readAllBlocks(tag) to null
+                        }
+                    }
+                    sessionTag = tag
+                    misses = 0
+                    runOnUiThread {
+                        viewModel.onChipBlocks(uid, blocks, declared)
+                        handler.postDelayed(presenceTick, PRESENCE_MS)
+                    }
                 }
             } catch (e: Exception) {
                 sessionTag = null
@@ -443,6 +462,12 @@ class MainActivity : ComponentActivity() {
             dropChip()
             throw e
         }
+    }
+
+    private fun probeChip(tag: Tag): Boolean {
+        if (NfcV.get(tag) != null) return reader.probe(tag)
+        if (MifareUltralight.get(tag) != null) return ntagReader.probe(tag)
+        return false
     }
 
     private fun dropChip() {

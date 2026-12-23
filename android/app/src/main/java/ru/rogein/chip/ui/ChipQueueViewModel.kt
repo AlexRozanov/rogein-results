@@ -33,6 +33,7 @@ import ru.rogein.chip.parse.IssuedChipRef
 import ru.rogein.chip.parse.MAX_CHIP_NUMBER
 import ru.rogein.chip.parse.MAX_LOGICAL_ID
 import ru.rogein.chip.parse.isSportiduinoPunching
+import ru.rogein.chip.parse.SportiduinoParser
 import ru.rogein.chip.parse.nextAfterMaxLogicalId
 import ru.rogein.chip.parse.resolvedChipNumber
 import ru.rogein.chip.parse.classifyIssueUid
@@ -1720,6 +1721,16 @@ class ChipQueueViewModel(
                 if (_courseCheckOn.value) {
                     _stationWritePrompt.value = null
                 }
+                if (sportiduino() && _mode.value == ChipMode.Finish && !_courseCheckOn.value) {
+                    _status.value = "Этот чип SFR. На старте выбрана Sportiduino."
+                    signalError()
+                    return@launch
+                }
+                if (sportiduino() && _mode.value == ChipMode.Issue) {
+                    _status.value = "На старте Sportiduino чип SFR не выдаётся. Укажите номер и нажмите «Записать»."
+                    signalError()
+                    return@launch
+                }
                 val dump = SfrChipParser.parse(uid, blocks, declaredBlockCount)
                 blockOrder = dump.blockOrder
                 pointerEnd = dump.pointerEnd
@@ -1754,6 +1765,81 @@ class ChipQueueViewModel(
                 _busy.value = false
             }
         }
+    }
+
+    fun onSportiduinoPages(uid: String, pages: List<ByteArray>) {
+        val now = System.currentTimeMillis()
+        if (uid == lastUid && now - lastAt < 2_000 && _mode.value != ChipMode.Station && !_courseCheckOn.value) {
+            _busy.value = false
+            return
+        }
+        lastUid = uid
+        lastAt = now
+        viewModelScope.launch(Dispatchers.IO) {
+            _busy.value = true
+            try {
+                val parsed = SportiduinoParser.parse(uid, pages)
+                _chipReady.value = true
+                _chipLogicalId.value = parsed.chipNumber
+                _chipStationLabel.value = if (parsed.master) "мастер-чип Sportiduino" else null
+                punchCount = parsed.punches.size
+                chipBlockCount = parsed.pagesRead
+                blockOrder = null
+                pointerEnd = null
+                val label = when {
+                    parsed.master -> "мастер-чип Sportiduino"
+                    parsed.chipNumber != null -> "чип ${parsed.chipNumber}"
+                    else -> "без номера"
+                }
+                _sessionSummary.value = if (parsed.master) label else "$label · $punchCount отметок"
+                if (parsed.master) {
+                    _status.value = "Это мастер-чип Sportiduino. На финише его принять нельзя."
+                    signalError()
+                    return@launch
+                }
+                if (_courseCheckOn.value || _mode.value != ChipMode.Finish) {
+                    _status.value = "Эта вкладка пока работает только с чипом SFR."
+                    signalError()
+                    return@launch
+                }
+                if (!sportiduino()) {
+                    _status.value = "Этот чип Sportiduino. На старте выбрана SFR."
+                    signalError()
+                    return@launch
+                }
+                handleSportiduinoFinish(parsed, pages)
+            } catch (e: Exception) {
+                _status.value = e.message ?: "Не удалось прочитать чип"
+                signalError()
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    private suspend fun handleSportiduinoFinish(
+        parsed: ru.rogein.chip.parse.SportiduinoDump,
+        pages: List<ByteArray>,
+    ) {
+        val dump = parsed.toChipDump()
+        val person = dump.logicalId?.let { repository.startList.personByChipNumber(it) }
+        val course = person?.currentCourse.orEmpty()
+        val rawHex = rawBlocksToHex(pages)
+        val personName = person?.name.orEmpty()
+        if (!parsed.complete) {
+            _finishIncompletePrompt.value = FinishIncompletePrompt(
+                dump = dump,
+                rawHex = rawHex,
+                personName = personName,
+                courseName = course,
+                message = "Чтение оборвалось до пустой страницы.",
+            )
+            _status.value = dump.logicalId?.let { "Чип $it: чтение неполное." } ?: "Чтение неполное."
+            lastAt = 0
+            signalError()
+            return
+        }
+        continueFinishAfterDump(dump, rawHex)
     }
 
     private suspend fun handleIssueRead(logicalId: Int?) {
@@ -1962,7 +2048,13 @@ class ChipQueueViewModel(
             )
             lastAt = 0
             _status.value = if (dump.logicalId == null) {
-                "На чипе нет номера. ${dump.punches.size} отметок."
+                if (isSportiduinoPunching(dump.punchingSystem)) {
+                    "На чипе нет номера чипа. ${dump.punches.size} отметок."
+                } else {
+                    "На чипе нет номера. ${dump.punches.size} отметок."
+                }
+            } else if (isSportiduinoPunching(dump.punchingSystem)) {
+                "Чип ${dump.logicalId} нет в стартовом протоколе. ${dump.punches.size} отметок."
             } else {
                 "№ ${dump.logicalId} нет в стартовом протоколе. ${dump.punches.size} отметок."
             }
@@ -2228,6 +2320,7 @@ class ChipQueueViewModel(
                         "$who · в очереди, chip-queue.json не записан: ${result.snapshotError}"
                     }
                     val hint = ChipCellLog.hintFromRawHex(rawHex)
+                        ?.takeIf { !isSportiduinoPunching(dump.punchingSystem) }
                     _status.value = if (hint == null) {
                         saved
                     } else {

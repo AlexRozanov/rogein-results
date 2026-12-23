@@ -49,4 +49,20 @@ data class SportiduinoDump(
 ) {
     fun scoringPunches(zone: ZoneId = SPORTIDUINO_ZONE): List<Punch> =
         punches.map { it.toPunch(zone) }
+
+    fun toChipDump(zone: ZoneId = SPORTIDUINO_ZONE): ChipDump {
+        val cleared = clearedAtEpochSecond?.let { epoch ->
+            Instant.ofEpochSecond(epoch).atZone(zone).toLocalDateTime().toString()
+        }
+        return ChipDump(
+            uid = uid,
+            logicalId = chipNumber,
+            clearedAt = cleared,
+            punches = scoringPunches(zone),
+            blockOrder = BlockOrder.Hid,
+            pointerEnd = null,
+            blockCount = pagesRead,
+            punchingSystem = PUNCH_SPORTIDUINO,
+        )
+    }
 }

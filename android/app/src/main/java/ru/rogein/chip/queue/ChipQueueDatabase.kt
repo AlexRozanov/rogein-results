@@ -31,6 +31,7 @@ data class QueuedChipEntity(
     val ackedAt: Long?,
     val personName: String = "",
     val courseName: String = "",
+    val punchingSystem: String = "sfr",
 )
 
 @Entity(tableName = "start_people")
@@ -243,7 +244,7 @@ interface StartArchiveDao {
         FieldOpEntity::class,
         FieldMetaEntity::class,
     ],
-    version = 14,
+    version = 15,
 )
 abstract class ChipQueueDatabase : RoomDatabase() {
     abstract fun dao(): ChipQueueDao
@@ -411,6 +412,12 @@ abstract class ChipQueueDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE start_people ADD COLUMN chipNumber INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("UPDATE start_people SET chipNumber = logicalId WHERE chipNumber = 0")
+            }
+        }
+
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE chip_queue ADD COLUMN punchingSystem TEXT NOT NULL DEFAULT 'sfr'")
             }
         }
 
