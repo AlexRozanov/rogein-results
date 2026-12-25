@@ -1,8 +1,10 @@
 package ru.rogein.chip.parse
 
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.ZonedDateTime
 
 /**
@@ -71,6 +73,94 @@ object SportiduinoMemory {
         }
         val cleared = (out.first().epochSecond - 30).coerceAtLeast(1L)
         return cleared to out
+    }
+
+    /**
+     * Мастер-чип времени и номера станции.
+     * Страница 4: тип + метка FF. Страница 5: пароль станции, по умолчанию 0-0-0.
+     * Номер участника на странице 4 при этом затирается.
+     */
+    fun masterHeader(
+        type: Int,
+        password: IntArray = intArrayOf(0, 0, 0),
+        firmware: Int = SPORTIDUINO_FW_PROTO_VERSION,
+    ): List<Pair<Int, ByteArray>> {
+        require(type in SPORTIDUINO_MASTER_AUTH..0xFF) { "тип мастер-чипа 248…255" }
+        require(password.size == 3) { "пароль станции — три числа" }
+        require(password.all { it in 0..255 }) { "байт пароля 0…255" }
+        require(firmware in 0..255) { "версия прошивки 0…255" }
+        return listOf(
+            SPORTIDUINO_PAGE_INIT to byteArrayOf(
+                0,
+                type.toByte(),
+                SPORTIDUINO_MASTER_MARK.toByte(),
+                firmware.toByte(),
+            ),
+            SPORTIDUINO_PAGE_INIT_TIME to byteArrayOf(
+                password[0].toByte(),
+                password[1].toByte(),
+                password[2].toByte(),
+                0,
+            ),
+        )
+    }
+
+    fun masterTimePlan(at: Instant): List<Pair<Int, ByteArray>> {
+        val utc = at.atZone(ZoneOffset.UTC)
+        require(utc.year >= 2001) { "дата на телефоне раньше 2001" }
+        val year = utc.year - 2000
+        require(year in 0..255) { "год не помещается в байт мастер-чипа" }
+        return masterHeader(SPORTIDUINO_MASTER_SET_TIME) + listOf(
+            6 to byteArrayOf(
+                utc.monthValue.toByte(),
+                year.toByte(),
+                utc.dayOfMonth.toByte(),
+                0,
+            ),
+            7 to byteArrayOf(
+                utc.hour.toByte(),
+                utc.minute.toByte(),
+                utc.second.toByte(),
+                0,
+            ),
+        )
+    }
+
+    fun masterNumberPlan(stationNumber: Int): List<Pair<Int, ByteArray>> {
+        require(stationNumber in 1..255) { "номер станции 1…255" }
+        return masterHeader(SPORTIDUINO_MASTER_SET_NUMBER) + listOf(
+            6 to byteArrayOf(stationNumber.toByte(), 0, 0, 0),
+        )
+    }
+
+    fun describeMasterChip(pages: List<ByteArray>): String {
+        if (!SportiduinoParser.isMaster(pages)) {
+            val number = pages.getOrNull(SPORTIDUINO_PAGE_INIT)?.let { SportiduinoParser.readChipNumber(it) }
+            return number?.let { "Чип участника $it" } ?: "Чип без номера"
+        }
+        val type = pages[SPORTIDUINO_PAGE_INIT][1].toInt() and 0xFF
+        return when (type) {
+            SPORTIDUINO_MASTER_SET_TIME -> "Мастер-чип времени"
+            SPORTIDUINO_MASTER_SET_NUMBER -> {
+                val n = pages.getOrNull(6)?.getOrNull(0)?.toInt()?.and(0xFF) ?: 0
+                val role = when (n) {
+                    SPORTIDUINO_CP_START -> "старт"
+                    SPORTIDUINO_CP_FINISH -> "финиш"
+                    SPORTIDUINO_CP_CHECK -> "проверка"
+                    SPORTIDUINO_CP_CLEAR -> "очистка"
+                    else -> null
+                }
+                if (role != null) "Мастер-чип номера станции $n ($role)"
+                else "Мастер-чип номера станции $n"
+            }
+            SPORTIDUINO_MASTER_SLEEP -> "Мастер-чип сна"
+            SPORTIDUINO_MASTER_BACKUP -> "Мастер-чип лога"
+            SPORTIDUINO_MASTER_CONFIG -> "Мастер-чип настроек"
+            SPORTIDUINO_MASTER_PASSWORD -> "Мастер-чип пароля"
+            SPORTIDUINO_MASTER_STATE -> "Мастер-чип состояния"
+            SPORTIDUINO_MASTER_AUTH -> "Мастер-чип пароля NTAG"
+            else -> "Мастер-чип Sportiduino"
+        }
     }
 
     /**

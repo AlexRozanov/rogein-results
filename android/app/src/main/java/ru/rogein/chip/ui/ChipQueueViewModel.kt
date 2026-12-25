@@ -33,6 +33,10 @@ import ru.rogein.chip.parse.IssuedChipRef
 import ru.rogein.chip.parse.MAX_CHIP_NUMBER
 import ru.rogein.chip.parse.MAX_LOGICAL_ID
 import ru.rogein.chip.parse.isSportiduinoPunching
+import ru.rogein.chip.parse.SPORTIDUINO_CP_CHECK
+import ru.rogein.chip.parse.SPORTIDUINO_CP_CLEAR
+import ru.rogein.chip.parse.SPORTIDUINO_CP_FINISH
+import ru.rogein.chip.parse.SPORTIDUINO_CP_START
 import ru.rogein.chip.parse.SPORTIDUINO_PAGE_INIT
 import ru.rogein.chip.parse.SportiduinoDump
 import ru.rogein.chip.parse.SportiduinoMemory
@@ -95,6 +99,8 @@ enum class StationProgram(val command: StationCommand?, val title: String) {
     Start(StationCommand.Start, "старт"),
     Finish(StationCommand.Finish, "финиш"),
     Clear(StationCommand.Clear, "очистка"),
+    Check(null, "проверка"),
+    Time(null, "время"),
     Active(StationCommand.Active, "активный режим"),
     Passive(StationCommand.Passive, "пассивный режим"),
     Battery(StationCommand.Battery, "проверка батареи"),
@@ -1670,6 +1676,7 @@ class ChipQueueViewModel(
 
     private fun promptStatus() {
         if (_section.value != AppSection.Chip) return
+        ensureStationProgramForSystem()
         val id = _newNumber.value.toIntOrNull()
         val person = protocolPerson(id)
         _status.value = when (_mode.value) {
@@ -1703,10 +1710,18 @@ class ChipQueueViewModel(
     private fun stationPrompt(): String {
         val program = _stationProgram.value
         if (program == StationProgram.Inspect) {
-            return "Проверка. Приложите чип — будет показан его режим, запись не выполняется."
+            return if (sportiduino()) {
+                "Что на чипе. Приложите чип — будет показан тип, запись не выполняется."
+            } else {
+                "Проверка. Приложите чип — будет показан его режим, запись не выполняется."
+            }
         }
         if (program == StationProgram.Control && parsedStationControlNumber() == null) {
-            return "Укажите номер КП (1…255, кроме 240, 241 и 243), затем приложите чип."
+            return if (sportiduino()) {
+                "Укажите номер КП (1…239), затем приложите запасной чип."
+            } else {
+                "Укажите номер КП (1…255, кроме 240, 241 и 243), затем приложите чип."
+            }
         }
         val label = stationProgramLabel(program, parsedStationControlNumber())
         val how = if (stationWritesWithoutConfirm(program)) {
@@ -1719,7 +1734,17 @@ class ChipQueueViewModel(
 
     private fun parsedStationControlNumber(): Int? {
         val n = _stationControlNumber.value.toIntOrNull() ?: return null
-        return n.takeIf { it in 1..255 && it != CP_START && it != CP_FINISH && it != CP_CLEAR }
+        return if (sportiduino()) {
+            n.takeIf {
+                it in 1..239 &&
+                    it != SPORTIDUINO_CP_START &&
+                    it != SPORTIDUINO_CP_FINISH &&
+                    it != SPORTIDUINO_CP_CHECK &&
+                    it != SPORTIDUINO_CP_CLEAR
+            }
+        } else {
+            n.takeIf { it in 1..255 && it != CP_START && it != CP_FINISH && it != CP_CLEAR }
+        }
     }
 
     private fun stationProgramLabel(
@@ -1732,6 +1757,24 @@ class ChipQueueViewModel(
             StationProgram.Active -> "${program.title} ${activeSpeed.label}"
             else -> program.title
         }
+
+    private fun ensureStationProgramForSystem() {
+        val program = _stationProgram.value
+        val next = when {
+            sportiduino() && program in setOf(
+                StationProgram.Active,
+                StationProgram.Passive,
+                StationProgram.Battery,
+            ) -> StationProgram.Time
+            !sportiduino() && program in setOf(StationProgram.Time, StationProgram.Check) ->
+                StationProgram.Control
+            else -> program
+        }
+        if (next == program) return
+        _stationProgram.value = next
+        _stationWritePrompt.value = null
+        _stationInspect.value = null
+    }
 
     fun markReading() {
         _busy.value = true
@@ -1782,6 +1825,11 @@ class ChipQueueViewModel(
                     _section.value == AppSection.Chip &&
                     !_courseCheckOn.value
                 if (stationWrite) {
+                    if (sportiduino()) {
+                        _status.value = "Это чип SFR. На старте выбрана Sportiduino."
+                        signalError()
+                        return@launch
+                    }
                     handleStationRead(blocks, declaredBlockCount)
                     return@launch
                 }
@@ -1863,6 +1911,15 @@ class ChipQueueViewModel(
                     else -> "без номера"
                 }
                 _sessionSummary.value = if (parsed.master) label else "$label · $punchCount отметок"
+                if (_mode.value == ChipMode.Station) {
+                    if (!sportiduino()) {
+                        _status.value = "Этот чип Sportiduino. В настройках старта выберите Sportiduino."
+                        signalError()
+                        return@launch
+                    }
+                    handleSportiduinoStation(parsed, pages)
+                    return@launch
+                }
                 if (parsed.master) {
                     _status.value = when (_mode.value) {
                         ChipMode.Tests ->
@@ -1875,7 +1932,7 @@ class ChipQueueViewModel(
                     signalError()
                     return@launch
                 }
-                if (_courseCheckOn.value || _mode.value == ChipMode.Station) {
+                if (_courseCheckOn.value) {
                     _status.value = "Эта вкладка пока работает только с чипом SFR."
                     signalError()
                     return@launch
@@ -3104,6 +3161,98 @@ class ChipQueueViewModel(
         _csvExport.value = listOf(log.fileName() to log.format())
     }
 
+    private suspend fun handleSportiduinoStation(parsed: SportiduinoDump, pages: List<ByteArray>) {
+        if (_mode.value != ChipMode.Station) return
+        val program = _stationProgram.value
+        val controlNumber = parsedStationControlNumber()
+        if (program == StationProgram.Inspect) {
+            _stationWritePrompt.value = null
+            val text = SportiduinoMemory.describeMasterChip(pages)
+            _stationInspect.value = text
+            _status.value = text
+            return
+        }
+        if (program in setOf(StationProgram.Active, StationProgram.Passive, StationProgram.Battery)) {
+            _status.value = "Эта программа станции только для SFR."
+            signalError()
+            return
+        }
+        if (program == StationProgram.Control && controlNumber == null) {
+            _status.value = "Укажите номер КП (1…239)."
+            signalError()
+            return
+        }
+        writeSportiduinoMaster(program, controlNumber)
+    }
+
+    private suspend fun writeSportiduinoMaster(program: StationProgram, controlNumber: Int?) {
+        val io = chipIo
+        if (!_chipReady.value || io == null) {
+            _status.value = "Чип убран. Приложите его снова."
+            signalError()
+            return
+        }
+        val stationNumber = when (program) {
+            StationProgram.Control -> controlNumber
+            StationProgram.Start -> SPORTIDUINO_CP_START
+            StationProgram.Finish -> SPORTIDUINO_CP_FINISH
+            StationProgram.Clear -> SPORTIDUINO_CP_CLEAR
+            StationProgram.Check -> SPORTIDUINO_CP_CHECK
+            StationProgram.Time, StationProgram.Inspect,
+            StationProgram.Active, StationProgram.Passive, StationProgram.Battery -> null
+        }
+        val label = stationProgramLabel(program, controlNumber)
+        val setsClock = program == StationProgram.Time
+        val deadline = if (setsClock) System.currentTimeMillis() + STATION_CLOCK_LEAD_MS else 0L
+        val plan = if (setsClock) {
+            SportiduinoMemory.masterTimePlan(Instant.ofEpochMilli(deadline))
+        } else {
+            val number = stationNumber ?: return
+            SportiduinoMemory.masterNumberPlan(number)
+        }
+        if (setsClock) beginStationCountdown(deadline, label)
+        try {
+            io.writeSportiduinoTestCourse(plan)
+            sportiduinoPages = null
+            punchCount = 0
+            _chipLogicalId.value = null
+            _chipStationLabel.value = label
+            _sessionSummary.value = "мастер · $label"
+            if (setsClock) {
+                val current = _stationCountdown.value
+                if (current != null && current.deadlineEpochMs == deadline) {
+                    _stationCountdown.value = current.copy(writeFinished = true)
+                }
+                _status.value = "На чип записан мастер «$label». На нуле приложите этот чип к станции."
+            } else {
+                _status.value = "На чип записан мастер «$label». Приложите этот чип к станции."
+                bumpSportiduinoControlNumber(program, controlNumber)
+                signalSuccess()
+            }
+        } catch (e: Exception) {
+            if (setsClock) _stationCountdown.value = null
+            forgetChip()
+            _status.value = e.message ?: "Не удалось записать мастер-чип"
+            signalError()
+        }
+    }
+
+    private fun bumpSportiduinoControlNumber(program: StationProgram, controlNumber: Int?) {
+        if (program != StationProgram.Control || !_stationControlAutoIncrement.value) return
+        val current = controlNumber ?: return
+        val reserved = setOf(
+            SPORTIDUINO_CP_START,
+            SPORTIDUINO_CP_FINISH,
+            SPORTIDUINO_CP_CHECK,
+            SPORTIDUINO_CP_CLEAR,
+        )
+        var next = current + 1
+        while (next <= 239 && next in reserved) next++
+        if (next in 1..239 && next !in reserved) {
+            _stationControlNumber.value = next.toString()
+        }
+    }
+
     private suspend fun handleStationRead(blocks: List<ByteArray>, declaredBlockCount: Int?) {
         if (_mode.value != ChipMode.Station) return
         val count = declaredBlockCount ?: chipBlockCount
@@ -3224,7 +3373,8 @@ class ChipQueueViewModel(
     }
 
     private fun stationWritesWithoutConfirm(program: StationProgram): Boolean = when (program) {
-        StationProgram.Control, StationProgram.Start, StationProgram.Finish, StationProgram.Clear -> true
+        StationProgram.Control, StationProgram.Start, StationProgram.Finish,
+        StationProgram.Clear, StationProgram.Check, StationProgram.Time -> true
         StationProgram.Active, StationProgram.Passive, StationProgram.Battery, StationProgram.Inspect -> false
     }
 

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneOffset
@@ -57,6 +58,33 @@ class SportiduinoMemoryTest {
         assertEquals(1_791_650_000L, dump.clearedAtEpochSecond)
         assertTrue(dump.punches.isEmpty())
         assertTrue(dump.complete)
+    }
+
+    @Test
+    fun masterTimePlanUsesUtcAndMarksPage4() {
+        val at = Instant.parse("2026-12-25T18:40:03Z")
+        val plan = SportiduinoMemory.masterTimePlan(at)
+        val pages = MutableList(9) { ByteArray(4) }
+        for ((index, data) in plan) pages[index] = data
+        assertArrayEquals(byteArrayOf(0, 0xFA.toByte(), 0xFF.toByte(), 8), pages[4])
+        assertArrayEquals(byteArrayOf(0, 0, 0, 0), pages[5])
+        assertArrayEquals(byteArrayOf(12, 26, 25, 0), pages[6])
+        assertArrayEquals(byteArrayOf(18, 40, 3, 0), pages[7])
+        assertTrue(SportiduinoParser.isMaster(pages))
+        assertEquals("Мастер-чип времени", SportiduinoMemory.describeMasterChip(pages))
+    }
+
+    @Test
+    fun masterNumberPlanWritesStationOnPage6() {
+        val plan = SportiduinoMemory.masterNumberPlan(SPORTIDUINO_CP_START)
+        val pages = MutableList(9) { ByteArray(4) }
+        for ((index, data) in plan) pages[index] = data
+        assertArrayEquals(byteArrayOf(0, 0xFB.toByte(), 0xFF.toByte(), 8), pages[4])
+        assertArrayEquals(byteArrayOf(SPORTIDUINO_CP_START.toByte(), 0, 0, 0), pages[6])
+        assertEquals(
+            "Мастер-чип номера станции 240 (старт)",
+            SportiduinoMemory.describeMasterChip(pages),
+        )
     }
 
     @Test

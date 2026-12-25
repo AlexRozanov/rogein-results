@@ -1080,6 +1080,7 @@ private fun ChipSection(
                 autoIncrement = stationControlAutoIncrement,
                 onAutoIncrement = onStationControlAutoIncrement,
                 activeSpeed = stationActiveSpeed,
+                punchingSystem = punchingSystem,
                 onProgram = onStationProgram,
                 onControlNumber = onStationControlNumber,
                 onActiveSpeed = onStationActiveSpeed,
@@ -1597,11 +1598,13 @@ private fun StationPanel(
     autoIncrement: Boolean,
     onAutoIncrement: (Boolean) -> Unit,
     activeSpeed: StationActiveSpeed,
+    punchingSystem: String = "sfr",
     onProgram: (StationProgram) -> Unit,
     onControlNumber: (String) -> Unit,
     onActiveSpeed: (StationActiveSpeed) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val sportiduino = isSportiduinoPunching(punchingSystem)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1612,6 +1615,8 @@ private fun StationPanel(
         Text(
             if (program == StationProgram.Inspect) {
                 "Чтение без записи. Приложите чип — появится режим, который уже записан."
+            } else if (sportiduino) {
+                "Мастер-чип для станции Sportiduino. Номер участника на чипе будет затёрт — берите запасной."
             } else {
                 "Программа для полевой станции. Чип после записи нельзя использовать как чип участника."
             },
@@ -1620,13 +1625,24 @@ private fun StationPanel(
         )
         StationChoiceGroup(
             title = "Роль станции",
-            items = listOf(
-                StationProgram.Control,
-                StationProgram.Start,
-                StationProgram.Finish,
-                StationProgram.Clear,
-            ),
+            items = if (sportiduino) {
+                listOf(
+                    StationProgram.Control,
+                    StationProgram.Start,
+                    StationProgram.Finish,
+                    StationProgram.Clear,
+                    StationProgram.Check,
+                )
+            } else {
+                listOf(
+                    StationProgram.Control,
+                    StationProgram.Start,
+                    StationProgram.Finish,
+                    StationProgram.Clear,
+                )
+            },
             program = program,
+            sportiduino = sportiduino,
             onProgram = onProgram,
         )
         if (program == StationProgram.Control) {
@@ -1634,7 +1650,7 @@ private fun StationPanel(
                 value = controlNumber,
                 onValueChange = onControlNumber,
                 singleLine = true,
-                label = { Text("Номер КП") },
+                label = { Text(if (sportiduino) "Номер КП (1…239)" else "Номер КП") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1657,14 +1673,19 @@ private fun StationPanel(
             }
         }
         StationChoiceGroup(
-            title = "Режим",
-            items = listOf(
-                StationProgram.Active,
-                StationProgram.Passive,
-                StationProgram.Battery,
-                StationProgram.Inspect,
-            ),
+            title = if (sportiduino) "Часы и чип" else "Режим",
+            items = if (sportiduino) {
+                listOf(StationProgram.Time, StationProgram.Inspect)
+            } else {
+                listOf(
+                    StationProgram.Active,
+                    StationProgram.Passive,
+                    StationProgram.Battery,
+                    StationProgram.Inspect,
+                )
+            },
             program = program,
+            sportiduino = sportiduino,
             onProgram = onProgram,
         )
         if (program == StationProgram.Active) {
@@ -1681,7 +1702,7 @@ private fun StationPanel(
             )
         }
         Text(
-            stationProgramHint(program),
+            stationProgramHint(program, sportiduino),
             color = Color(0xFF5C5C5C),
             style = MaterialTheme.typography.bodySmall,
         )
@@ -1733,6 +1754,7 @@ private fun StationChoiceGroup(
     title: String,
     items: List<StationProgram>,
     program: StationProgram,
+    sportiduino: Boolean = false,
     onProgram: (StationProgram) -> Unit,
 ) {
     Text(title, style = MaterialTheme.typography.titleSmall)
@@ -1749,7 +1771,7 @@ private fun StationChoiceGroup(
                 onClick = { onProgram(item) },
             )
             Text(
-                stationProgramTitle(item),
+                stationProgramTitle(item, sportiduino),
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.padding(start = 4.dp),
             )
@@ -1757,22 +1779,34 @@ private fun StationChoiceGroup(
     }
 }
 
-private fun stationProgramTitle(item: StationProgram): String = when (item) {
+private fun stationProgramTitle(item: StationProgram, sportiduino: Boolean = false): String = when (item) {
     StationProgram.Control -> "КП"
     StationProgram.Start -> "Старт"
     StationProgram.Finish -> "Финиш"
     StationProgram.Clear -> "Очистка"
+    StationProgram.Check -> "Проверка"
+    StationProgram.Time -> "Время"
     StationProgram.Active -> "Активный режим"
     StationProgram.Passive -> "Пассивный режим"
     StationProgram.Battery -> "Проверка батареи"
-    StationProgram.Inspect -> "Проверка"
+    StationProgram.Inspect -> if (sportiduino) "Что на чипе" else "Проверка"
 }
 
-private fun stationProgramHint(program: StationProgram): String = when (program) {
+private fun stationProgramHint(program: StationProgram, sportiduino: Boolean = false): String = when (program) {
     StationProgram.Control ->
-        "Введите номер КП и приложите чип. Сразу запишется время +3 с и пойдёт отсчёт — по нулю приложите чип к станции. Если включён «Следующий номер», поле увеличится на 1."
-    StationProgram.Start, StationProgram.Finish, StationProgram.Clear ->
-        "Выберите тип и приложите чип. Сразу запишется время +3 с и пойдёт отсчёт — по нулю приложите чип к станции."
+        if (sportiduino) {
+            "Введите номер КП 1…239 и приложите запасной чип. Номер участника затрётся. Пароль станции по умолчанию 0-0-0."
+        } else {
+            "Введите номер КП и приложите чип. Сразу запишется время +3 с и пойдёт отсчёт — по нулю приложите чип к станции. Если включён «Следующий номер», поле увеличится на 1."
+        }
+    StationProgram.Start, StationProgram.Finish, StationProgram.Clear, StationProgram.Check ->
+        if (sportiduino) {
+            "Приложите запасной чип. Станция после применения сотрёт мастер, чтобы команда не сработала второй раз. Пароль по умолчанию 0-0-0."
+        } else {
+            "Выберите тип и приложите чип. Сразу запишется время +3 с и пойдёт отсчёт — по нулю приложите чип к станции."
+        }
+    StationProgram.Time ->
+        "Приложите запасной чип. Запишется время +3 с и пойдёт отсчёт — по нулю приложите этот чип к станции."
     StationProgram.Active ->
         "Станция будет постоянно искать чип, без нажатия кнопки. Выше скорость — быстрее отметка, меньше время работы батареи. Карта многоразовая."
     StationProgram.Passive ->
@@ -1856,6 +1890,10 @@ private fun stationWriteConfirmText(
             "На чип сразу запишется программа КП ${controlNumber ?: "—"} и время +3 с.\nПойдёт отсчёт — по нулю приложите чип к станции."
         StationProgram.Start, StationProgram.Finish, StationProgram.Clear ->
             "На чип сразу запишется программа «${program.title}» (КП ${program.command?.controlCp}) и время +3 с.\nПойдёт отсчёт — по нулю приложите чип к станции."
+        StationProgram.Check ->
+            "На чип запишется мастер станции проверки 248."
+        StationProgram.Time ->
+            "На чип запишется мастер времени +3 с.\nПойдёт отсчёт — по нулю приложите чип к станции."
         StationProgram.Inspect ->
             "Чип не изменится."
         StationProgram.Active ->
