@@ -26,10 +26,10 @@ class NtagUltralightReader {
 
     fun readFinish(tag: Tag): NtagMemoryRead {
         val first = try {
-            readOnce(tag)
+            readOnce(tag, stopAtEmptyPunch = true)
         } catch (e: Exception) {
             try {
-                readOnce(tag)
+                readOnce(tag, stopAtEmptyPunch = true)
             } catch (_: Exception) {
                 throw e
             }
@@ -37,7 +37,40 @@ class NtagUltralightReader {
         return first
     }
 
-    private fun readOnce(tag: Tag): NtagMemoryRead {
+    fun readAll(tag: Tag): NtagMemoryRead {
+        val first = try {
+            readOnce(tag, stopAtEmptyPunch = false)
+        } catch (e: Exception) {
+            try {
+                readOnce(tag, stopAtEmptyPunch = false)
+            } catch (_: Exception) {
+                throw e
+            }
+        }
+        return first
+    }
+
+    fun writePages(
+        tag: Tag,
+        pages: List<Pair<Int, ByteArray>>,
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+    ) {
+        require(pages.isNotEmpty()) { "нет страниц для записи" }
+        val nfc = MifareUltralight.get(tag) ?: error("Метка не NTAG (Mifare Ultralight)")
+        nfc.connect()
+        try {
+            pages.forEachIndexed { index, (page, data) ->
+                require(page >= 4) { "страницы 0–3 не пишем" }
+                require(data.size == SPORTIDUINO_PAGE_SIZE) { "страница $page: ${data.size} байт" }
+                nfc.writePage(page, data)
+                onProgress(index + 1, pages.size)
+            }
+        } finally {
+            closeQuietly(nfc)
+        }
+    }
+
+    private fun readOnce(tag: Tag, stopAtEmptyPunch: Boolean): NtagMemoryRead {
         val nfc = MifareUltralight.get(tag) ?: error("Метка не NTAG (Mifare Ultralight)")
         nfc.connect()
         try {
@@ -58,7 +91,8 @@ class NtagUltralightReader {
                 if (pages.size > SPORTIDUINO_PAGE_CC) {
                     lastUser = SportiduinoParser.lastUserPage(pages)
                 }
-                if (pages.size > SPORTIDUINO_PAGE_START &&
+                if (stopAtEmptyPunch &&
+                    pages.size > SPORTIDUINO_PAGE_START &&
                     pages.drop(SPORTIDUINO_PAGE_START).any { raw -> raw.all { it == 0.toByte() } }
                 ) {
                     break

@@ -196,13 +196,22 @@ object TestCoursePlan {
         return listOf(start) + take + listOf(finish)
     }
 
-    private fun innerControls(controls: List<Int>): List<Int> =
-        controls.filter { it != CP_START && it != CP_FINISH }
+    private fun innerControls(
+        controls: List<Int>,
+        startCp: Int = CP_START,
+        finishCp: Int = CP_FINISH,
+    ): List<Int> =
+        controls.filter { it != startCp && it != finishCp }
 
-    private fun innerRandomOrder(controls: List<Int>, randomOrder: List<Int>): List<Int> {
+    private fun innerRandomOrder(
+        controls: List<Int>,
+        randomOrder: List<Int>,
+        startCp: Int = CP_START,
+        finishCp: Int = CP_FINISH,
+    ): List<Int> {
         val groups = parseClusterGroups(randomOrder, controls.size)
         return controls.mapIndexedNotNull { index, cp ->
-            if (cp == CP_START || cp == CP_FINISH) null else groups[index]
+            if (cp == startCp || cp == finishCp) null else groups[index]
         }
     }
 
@@ -210,10 +219,12 @@ object TestCoursePlan {
         controls: List<Int>,
         randomOrder: List<Int> = emptyList(),
         random: kotlin.random.Random = kotlin.random.Random.Default,
+        startCp: Int = CP_START,
+        finishCp: Int = CP_FINISH,
     ): List<Int> {
-        val inner = innerControls(controls)
+        val inner = innerControls(controls, startCp, finishCp)
         require(inner.isNotEmpty()) { "у дистанции нет порядка КП" }
-        val groups = innerRandomOrder(controls, randomOrder)
+        val groups = innerRandomOrder(controls, randomOrder, startCp, finishCp)
         val path = ArrayList<Int>(inner.size)
         for (seg in courseSegmentsFromGroups(inner, groups)) {
             when (seg) {
@@ -221,7 +232,7 @@ object TestCoursePlan {
                 is CourseSegment.Cluster -> path += seg.cps.shuffled(random)
             }
         }
-        return listOf(CP_START) + path + listOf(CP_FINISH)
+        return listOf(startCp) + path + listOf(finishCp)
     }
 
     /**
@@ -234,17 +245,19 @@ object TestCoursePlan {
         controls: List<Int>,
         randomOrder: List<Int> = emptyList(),
         random: kotlin.random.Random = kotlin.random.Random.Default,
+        startCp: Int = CP_START,
+        finishCp: Int = CP_FINISH,
     ): List<Int> {
-        val inner = innerControls(controls)
+        val inner = innerControls(controls, startCp, finishCp)
         require(inner.isNotEmpty()) { "у дистанции нет порядка КП" }
-        val groups = innerRandomOrder(controls, randomOrder)
+        val groups = innerRandomOrder(controls, randomOrder, startCp, finishCp)
         val segments = courseSegmentsFromGroups(inner, groups)
         val clusterIdx = segments.indexOfFirst { it is CourseSegment.Cluster && (it as CourseSegment.Cluster).cps.size >= 1 }
         if (clusterIdx >= 0) {
-            return wrongClusterSequence(segments, clusterIdx, random)
+            return wrongClusterSequence(segments, clusterIdx, random, startCp, finishCp)
         }
-        val seq = (listOf(CP_START) + inner + listOf(CP_FINISH)).toMutableList()
-        val idxs = seq.indices.filter { seq[it] != CP_START && seq[it] != CP_FINISH }
+        val seq = (listOf(startCp) + inner + listOf(finishCp)).toMutableList()
+        val idxs = seq.indices.filter { seq[it] != startCp && seq[it] != finishCp }
         when {
             idxs.size >= 2 -> {
                 val tmp = seq[idxs[0]]
@@ -261,9 +274,11 @@ object TestCoursePlan {
         segments: List<CourseSegment>,
         clusterIdx: Int,
         random: kotlin.random.Random,
+        startCp: Int = CP_START,
+        finishCp: Int = CP_FINISH,
     ): List<Int> {
         val path = ArrayList<Int>()
-        path += CP_START
+        path += startCp
         fun appendRest(from: Int, skipFixed: Int? = null) {
             for (j in from until segments.size) {
                 when (val later = segments[j]) {
@@ -271,7 +286,7 @@ object TestCoursePlan {
                     is CourseSegment.Cluster -> path += later.cps.shuffled(random)
                 }
             }
-            path += CP_FINISH
+            path += finishCp
         }
         for (i in segments.indices) {
             when (val seg = segments[i]) {
@@ -312,15 +327,20 @@ object TestCoursePlan {
                 }
             }
         }
-        path += CP_FINISH
+        path += finishCp
         return path
     }
 
     /** Подпись порядка КП с квадратными скобками вокруг гроздей. */
-    fun formatControlsLabel(controls: List<Int>, randomOrder: List<Int> = emptyList()): String {
-        val inner = innerControls(controls)
+    fun formatControlsLabel(
+        controls: List<Int>,
+        randomOrder: List<Int> = emptyList(),
+        startCp: Int = CP_START,
+        finishCp: Int = CP_FINISH,
+    ): String {
+        val inner = innerControls(controls, startCp, finishCp)
         if (inner.isEmpty()) return ""
-        val groups = innerRandomOrder(controls, randomOrder)
+        val groups = innerRandomOrder(controls, randomOrder, startCp, finishCp)
         return courseSegmentsFromGroups(inner, groups).joinToString(" → ") { seg ->
             when (seg) {
                 is CourseSegment.Fixed -> seg.cp.toString()

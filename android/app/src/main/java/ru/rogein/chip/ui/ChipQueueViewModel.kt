@@ -33,6 +33,9 @@ import ru.rogein.chip.parse.IssuedChipRef
 import ru.rogein.chip.parse.MAX_CHIP_NUMBER
 import ru.rogein.chip.parse.MAX_LOGICAL_ID
 import ru.rogein.chip.parse.isSportiduinoPunching
+import ru.rogein.chip.parse.SPORTIDUINO_PAGE_INIT
+import ru.rogein.chip.parse.SportiduinoDump
+import ru.rogein.chip.parse.SportiduinoMemory
 import ru.rogein.chip.parse.SportiduinoParser
 import ru.rogein.chip.parse.nextAfterMaxLogicalId
 import ru.rogein.chip.parse.resolvedChipNumber
@@ -221,7 +224,9 @@ interface ChipIo {
     fun writeLogicalId(order: BlockOrder, id: Int)
     fun issue(order: BlockOrder, id: Int, pointerEnd: Int?, blockCount: Int)
     fun writeTestCourse(order: BlockOrder, id: Int, punches: List<Punch>, pointerEnd: Int?, blockCount: Int)
+    fun writeSportiduinoTestCourse(pages: List<Pair<Int, ByteArray>>)
     fun readAllBlocks(): Pair<String, List<ByteArray>>
+    fun readAllSportiduinoPages(): Pair<String, List<ByteArray>>
     fun writeStationProgram(
         order: BlockOrder,
         command: StationCommand,
@@ -413,6 +418,9 @@ class ChipQueueViewModel(
     private val _testCourse = MutableStateFlow("")
     val testCourse = _testCourse.asStateFlow()
 
+    private val _testPersonId = MutableStateFlow<Int?>(null)
+    val testPersonId = _testPersonId.asStateFlow()
+
     private val _sessionSummary = MutableStateFlow<String?>(null)
     val sessionSummary = _sessionSummary.asStateFlow()
 
@@ -442,6 +450,12 @@ class ChipQueueViewModel(
 
     @Volatile
     private var chipBlockCount: Int = BLOCK_COUNT
+
+    @Volatile
+    private var sportiduinoChip: Boolean = false
+
+    @Volatile
+    private var sportiduinoPages: List<ByteArray>? = null
 
     private var lastUid: String? = null
     private var lastAt: Long = 0
@@ -1480,6 +1494,14 @@ class ChipQueueViewModel(
         }
     }
 
+    fun onTestPerson(id: Int) {
+        _testPersonId.value = id
+        if (_mode.value == ChipMode.Tests) {
+            applyTestCourseFromChip()
+            promptStatus()
+        }
+    }
+
     fun writeCorrectCourse() {
         writeTestCourse(correct = true)
     }
@@ -1489,23 +1511,13 @@ class ChipQueueViewModel(
     }
 
     fun writeRandomRogaineCourse() {
-        val logicalId = _chipLogicalId.value
-        if (!_chipReady.value) {
-            _status.value = "Приложите чип — участник определится по номеру из протокола."
-            return
-        }
-        if (logicalId == null) {
-            _status.value = "На чипе нет номера. Сначала выдайте чип на вкладке «Выдача»."
-            return
-        }
-        val person = personFromChip()
-        if (person == null) {
-            _status.value = "№ $logicalId нет в стартовом протоколе."
-            return
-        }
-        val order = blockOrder
+        val person = personReadyForTestWrite() ?: return
         val io = chipIo
-        if (!_chipReady.value || order == null || io == null) {
+        if (!_chipReady.value || io == null) {
+            _status.value = "Приложите чип и не убирайте его."
+            return
+        }
+        if (!sportiduinoChip && blockOrder == null) {
             _status.value = "Приложите чип и не убирайте его."
             return
         }
@@ -1517,11 +1529,7 @@ class ChipQueueViewModel(
                 val cps = TestCoursePlan.randomRogaineSequence(current.startCp, current.finishCp, pool)
                 val now = LocalTime.now()
                 val punches = TestCoursePlan.punches(cps, now.hour, now.minute, now.second)
-                io.writeTestCourse(order, logicalId, punches, pointerEnd, chipBlockCount)
-                pointerEnd = 4 + punches.size
-                punchCount = punches.size
-                _chipMemoryLog.value = null
-                _sessionSummary.value = "№ ${person.id} · ${punches.size} отметок"
+                writePreparedTestPunches(io, person, punches)
                 val inner = cps.filter { it != current.startCp && it != current.finishCp }
                 _status.value = "${person.name} · случайные КП: ${inner.joinToString()} (${punches.size} отметок)."
                 signalSuccess()
@@ -1536,35 +1544,26 @@ class ChipQueueViewModel(
     }
 
     private fun writeTestCourse(correct: Boolean) {
-        val logicalId = _chipLogicalId.value
-        if (!_chipReady.value) {
-            _status.value = "Приложите чип — участник определится по номеру из протокола."
-            return
-        }
-        if (logicalId == null) {
-            _status.value = "На чипе нет номера. Сначала выдайте чип на вкладке «Выдача»."
-            return
-        }
-        val person = personFromChip()
-        if (person == null) {
-            _status.value = "№ $logicalId нет в стартовом протоколе."
-            return
-        }
+        val person = personReadyForTestWrite() ?: return
         val courseName = _testCourse.value.trim().ifBlank { person.currentCourse }
         if (courseName.isEmpty()) {
             _status.value = "Выберите дистанцию."
             return
         }
         val course = courses.value.find { it.name.equals(courseName, ignoreCase = true) }
+        val current = settings.value
         val controls = course?.controls.orEmpty()
-        val inner = controls.filter { it != settings.value.startCp && it != settings.value.finishCp }
+        val inner = controls.filter { it != current.startCp && it != current.finishCp }
         if (inner.isEmpty()) {
             _status.value = "У дистанции $courseName нет порядка КП. Загрузите CSV дистанций на вкладке «Протокол»."
             return
         }
-        val order = blockOrder
         val io = chipIo
-        if (!_chipReady.value || order == null || io == null) {
+        if (!_chipReady.value || io == null) {
+            _status.value = "Приложите чип и не убирайте его."
+            return
+        }
+        if (!sportiduinoChip && blockOrder == null) {
             _status.value = "Приложите чип и не убирайте его."
             return
         }
@@ -1573,17 +1572,23 @@ class ChipQueueViewModel(
             try {
                 val randomOrder = course?.randomOrder.orEmpty()
                 val cps = if (correct) {
-                    TestCoursePlan.fullSequence(controls, randomOrder)
+                    TestCoursePlan.fullSequence(
+                        controls,
+                        randomOrder,
+                        startCp = current.startCp,
+                        finishCp = current.finishCp,
+                    )
                 } else {
-                    TestCoursePlan.wrongSequence(controls, randomOrder)
+                    TestCoursePlan.wrongSequence(
+                        controls,
+                        randomOrder,
+                        startCp = current.startCp,
+                        finishCp = current.finishCp,
+                    )
                 }
                 val now = LocalTime.now()
                 val punches = TestCoursePlan.punches(cps, now.hour, now.minute, now.second)
-                io.writeTestCourse(order, logicalId, punches, pointerEnd, chipBlockCount)
-                pointerEnd = 4 + punches.size
-                punchCount = punches.size
-                _chipMemoryLog.value = null
-                _sessionSummary.value = "№ ${person.id} · ${punches.size} отметок"
+                writePreparedTestPunches(io, person, punches)
                 val kind = if (correct) "правильное" else "ошибочное"
                 _status.value = "${person.name} · $courseName · записано $kind прохождение (${punches.size} КП)."
                 signalSuccess()
@@ -1597,33 +1602,93 @@ class ChipQueueViewModel(
         }
     }
 
+    private fun personReadyForTestWrite(): StartPerson? {
+        if (!_chipReady.value) {
+            _status.value = "Приложите чип — участник определится по номеру из протокола."
+            return null
+        }
+        val person = personFromChip()
+        if (person == null) {
+            val id = _chipLogicalId.value
+            _status.value = if (sportiduinoChip && id == null) {
+                "На чипе нет номера. Выберите участника в списке ниже — номер чипа запишется с прохождения."
+            } else if (id == null) {
+                "На чипе нет номера. Сначала выдайте чип на вкладке «Выдача»."
+            } else {
+                "№ $id нет в стартовом протоколе."
+            }
+            return null
+        }
+        return person
+    }
+
+    private fun writePreparedTestPunches(io: ChipIo, person: StartPerson, punches: List<Punch>) {
+        if (sportiduinoChip) {
+            if (!sportiduino()) {
+                error("В настройках старта выберите Sportiduino")
+            }
+            val pages = sportiduinoPages ?: error("Приложите чип и не убирайте его.")
+            val lastUser = SportiduinoParser.lastUserPage(pages)
+            val parsed = SportiduinoParser.parse(lastUid.orEmpty(), pages)
+            val oldCount = parsed.punches.size
+            val onChip = parsed.chipNumber
+            val firmware = pages.getOrNull(SPORTIDUINO_PAGE_INIT)?.getOrNull(3)?.toInt()?.and(0xFF) ?: 8
+            val chipToWrite = onChip ?: resolvedChipNumber(person.id, person.chipNumber)
+            val (cleared, unix) = SportiduinoMemory.clockPunchesToUnix(punches)
+            val plan = SportiduinoMemory.testCoursePlan(
+                punches = unix,
+                clearedAt = cleared,
+                lastUserPage = lastUser,
+                oldPunchCount = oldCount,
+                chipNumber = if (onChip == null) chipToWrite else null,
+                firmware = firmware,
+            )
+            io.writeSportiduinoTestCourse(plan)
+            val next = pages.map { it.copyOf() }.toMutableList()
+            val need = (plan.maxOfOrNull { it.first } ?: 0) + 1
+            while (next.size < need) next += ByteArray(4)
+            for ((index, data) in plan) {
+                if (index >= next.size) continue
+                next[index] = data
+            }
+            sportiduinoPages = next
+            _chipLogicalId.value = chipToWrite
+            punchCount = punches.size
+            pointerEnd = null
+            _chipMemoryLog.value = null
+            _sessionSummary.value = "№ ${person.id} · чип $chipToWrite · ${punches.size} отметок"
+            return
+        }
+        val order = blockOrder ?: error("Приложите чип и не убирайте его.")
+        val logicalId = _chipLogicalId.value ?: person.id
+        io.writeTestCourse(order, logicalId, punches, pointerEnd, chipBlockCount)
+        pointerEnd = 4 + punches.size
+        punchCount = punches.size
+        _chipMemoryLog.value = null
+        _sessionSummary.value = "№ ${person.id} · ${punches.size} отметок"
+    }
+
     private fun promptStatus() {
         if (_section.value != AppSection.Chip) return
         val id = _newNumber.value.toIntOrNull()
         val person = protocolPerson(id)
         _status.value = when (_mode.value) {
             ChipMode.Issue -> when {
+                sportiduino() ->
+                    "Приложите чип Sportiduino. Очистим отметки, номер на чипе не меняем. Если номера нет — ошибка."
                 id == null || id !in 1..MAX_LOGICAL_ID ->
-                    if (sportiduino()) {
-                        "Введите стартовый номер и номер чипа. Фамилия — если нужно найти в списке."
-                    } else {
-                        "Введите номер и приложите чип. Фамилия — если нужно найти в списке."
-                    }
+                    "Введите номер и приложите чип. Фамилия — если нужно найти в списке."
                 person != null -> {
                     val who = person.name.ifBlank { "без ФИО" }
                     val dist = person.currentCourse.ifBlank {
                         if (isRogaine(settings.value.sportKind)) "без формата" else "без дистанции"
                     }
-                    if (sportiduino()) {
-                        "№ $id · $who · $dist. Укажите номер чипа и нажмите «Записать»."
-                    } else if (_chipReady.value) {
+                    if (_chipReady.value) {
                         "Чип на месте. Запишу № $id · $who · $dist."
                     } else {
                         "№ $id · $who · $dist. Приложите чип."
                     }
                 }
-                sportiduino() ->
-                    "№ $id нет в протоколе. Укажите номер чипа и нажмите «Записать»."
                 _chipReady.value ->
                     "Чип на месте. Запишу № $id и добавлю в протокол."
                 else ->
@@ -1690,6 +1755,8 @@ class ChipQueueViewModel(
         _chipStationLabel.value = null
         blockOrder = null
         pointerEnd = null
+        sportiduinoChip = false
+        sportiduinoPages = null
         _sessionSummary.value = null
         if (!_busy.value) {
             promptStatus()
@@ -1727,10 +1794,12 @@ class ChipQueueViewModel(
                     return@launch
                 }
                 if (sportiduino() && _mode.value == ChipMode.Issue) {
-                    _status.value = "На старте Sportiduino чип SFR не выдаётся. Укажите номер и нажмите «Записать»."
+                    _status.value = "Это чип SFR. На старте выбрана Sportiduino."
                     signalError()
                     return@launch
                 }
+                sportiduinoChip = false
+                sportiduinoPages = null
                 val dump = SfrChipParser.parse(uid, blocks, declaredBlockCount)
                 blockOrder = dump.blockOrder
                 pointerEnd = dump.pointerEnd
@@ -1779,6 +1848,8 @@ class ChipQueueViewModel(
             _busy.value = true
             try {
                 val parsed = SportiduinoParser.parse(uid, pages)
+                sportiduinoChip = true
+                sportiduinoPages = pages
                 _chipReady.value = true
                 _chipLogicalId.value = parsed.chipNumber
                 _chipStationLabel.value = if (parsed.master) "мастер-чип Sportiduino" else null
@@ -1793,11 +1864,41 @@ class ChipQueueViewModel(
                 }
                 _sessionSummary.value = if (parsed.master) label else "$label · $punchCount отметок"
                 if (parsed.master) {
-                    _status.value = "Это мастер-чип Sportiduino. На финише его принять нельзя."
+                    _status.value = when (_mode.value) {
+                        ChipMode.Tests ->
+                            "Это мастер-чип Sportiduino. Учебные отметки на него не пишем. «Считать дамп» покажет полный лог."
+                        ChipMode.Issue ->
+                            "Это мастер-чип Sportiduino. На выдаче его очищать нельзя."
+                        else ->
+                            "Это мастер-чип Sportiduino. На финише его принять нельзя."
+                    }
                     signalError()
                     return@launch
                 }
-                if (_courseCheckOn.value || _mode.value != ChipMode.Finish) {
+                if (_courseCheckOn.value || _mode.value == ChipMode.Station) {
+                    _status.value = "Эта вкладка пока работает только с чипом SFR."
+                    signalError()
+                    return@launch
+                }
+                if (_mode.value == ChipMode.Issue) {
+                    if (!sportiduino()) {
+                        _status.value = "Этот чип Sportiduino. В настройках старта выберите Sportiduino."
+                        signalError()
+                        return@launch
+                    }
+                    handleSportiduinoIssue(parsed)
+                    return@launch
+                }
+                if (_mode.value == ChipMode.Tests) {
+                    if (!sportiduino()) {
+                        _status.value = "Этот чип Sportiduino. В настройках старта выберите Sportiduino."
+                        signalError()
+                        return@launch
+                    }
+                    handleTestsRead()
+                    return@launch
+                }
+                if (_mode.value != ChipMode.Finish) {
                     _status.value = "Эта вкладка пока работает только с чипом SFR."
                     signalError()
                     return@launch
@@ -1818,7 +1919,7 @@ class ChipQueueViewModel(
     }
 
     private suspend fun handleSportiduinoFinish(
-        parsed: ru.rogein.chip.parse.SportiduinoDump,
+        parsed: SportiduinoDump,
         pages: List<ByteArray>,
     ) {
         val dump = parsed.toChipDump()
@@ -1842,26 +1943,27 @@ class ChipQueueViewModel(
         continueFinishAfterDump(dump, rawHex)
     }
 
+    private suspend fun handleSportiduinoIssue(parsed: SportiduinoDump) {
+        val chip = parsed.chipNumber
+        if (chip == null) {
+            _status.value = "Пустой номер чипа. Выдача номер не записывает — только очистка."
+            signalError()
+            return
+        }
+        val person = repository.startList.personByChipNumber(chip)
+            ?: people.value.find { resolvedChipNumber(it.id, it.chipNumber) == chip }
+        if (person == null) {
+            _status.value = "Чипа $chip нет в стартовом протоколе."
+            signalError()
+            return
+        }
+        issueSportiduinoClear(person, lastUid.orEmpty())
+    }
+
     private suspend fun handleIssueRead(logicalId: Int?) {
         if (sportiduino()) {
-            val id = _newNumber.value.toIntOrNull()
-            if (id == null || id !in 1..MAX_LOGICAL_ID) {
-                _status.value = "Введите стартовый номер и номер чипа, затем нажмите «Записать»."
-                signalError()
-                return
-            }
-            val chip = requestedChipNumber(id)
-            if (chip == null) {
-                _status.value = "Укажите номер чипа (1…$MAX_CHIP_NUMBER)"
-                signalError()
-                return
-            }
-            chipConflictMessage(id, chip)?.let {
-                _status.value = it
-                signalError()
-                return
-            }
-            saveSportiduinoBinding(id, chip)
+            _status.value = "Это чип SFR. На старте выбрана Sportiduino."
+            signalError()
             return
         }
         val draft = issueTarget(logicalId)
@@ -1894,7 +1996,18 @@ class ChipQueueViewModel(
         val pending = _issueOverwritePrompt.value ?: return
         _issueOverwritePrompt.value = null
         viewModelScope.launch(Dispatchers.IO) {
-            issueToChip(pending.id, pending.name, pending.newCourse, replace = true, uid = pending.chipUid)
+            if (sportiduino()) {
+                val person = repository.startList.person(pending.id)
+                    ?: people.value.find { it.id == pending.id }
+                if (person == null) {
+                    _status.value = "Участника № ${pending.id} нет в протоколе."
+                    signalError()
+                    return@launch
+                }
+                issueSportiduinoClear(person, pending.chipUid, replace = true)
+            } else {
+                issueToChip(pending.id, pending.name, pending.newCourse, replace = true, uid = pending.chipUid)
+            }
         }
     }
 
@@ -2369,6 +2482,131 @@ class ChipQueueViewModel(
         }
     }
 
+    private suspend fun issueSportiduinoClear(person: StartPerson, uid: String, replace: Boolean = false) {
+        val io = chipIo
+        val pages = sportiduinoPages
+        if (!_chipReady.value || io == null || pages == null) {
+            _status.value = "Приложите чип и не убирайте его."
+            return
+        }
+        val id = person.id
+        val name = person.name
+        val course = person.currentCourse
+        if (!replace) {
+            val uidConflict = classifyIssueUid(
+                id,
+                uid,
+                people.value.map {
+                    IssuedChipRef(it.id, it.issued, it.issuedUid, hasFinish = issuedCourseHasFinish(it))
+                },
+            )
+            if (uidConflict.kind != IssueUidConflict.None) {
+                val kind = when (uidConflict.kind) {
+                    IssueUidConflict.NumberBoundOtherChip -> IssueOverwriteKind.NumberBoundOtherChip
+                    IssueUidConflict.ChipBoundOtherNumber -> IssueOverwriteKind.ChipBoundOtherNumber
+                    IssueUidConflict.NumberIssuedUnknownChip -> IssueOverwriteKind.NumberIssuedUnknownChip
+                    IssueUidConflict.None -> IssueOverwriteKind.CourseAlreadyIssued
+                }
+                val other = uidConflict.otherId?.let { otherId -> people.value.find { it.id == otherId } }
+                _issueOverwritePrompt.value = IssueOverwritePrompt(
+                    id = id,
+                    name = name,
+                    issuedCourse = other?.issuedCourse?.ifBlank { other.currentCourse }
+                        .orEmpty()
+                        .ifBlank { unfinishedIssuedCourse(id).orEmpty() },
+                    newCourse = course,
+                    kind = kind,
+                    otherId = uidConflict.otherId,
+                    boundUid = uidConflict.boundUid,
+                    chipUid = uid,
+                )
+                _status.value = when (kind) {
+                    IssueOverwriteKind.NumberBoundOtherChip -> "№ $id уже привязан к другому чипу."
+                    IssueOverwriteKind.ChipBoundOtherNumber ->
+                        "Этот чип уже выдан как № ${uidConflict.otherId}."
+                    IssueOverwriteKind.NumberIssuedUnknownChip ->
+                        "№ $id уже отмечен как выданный."
+                    IssueOverwriteKind.CourseAlreadyIssued -> "Перезаписать чип?"
+                }
+                return
+            }
+            val issued = unfinishedIssuedCourse(id)
+            if (issued != null) {
+                _issueOverwritePrompt.value = IssueOverwritePrompt(
+                    id = id,
+                    name = name,
+                    issuedCourse = issued,
+                    newCourse = course,
+                    kind = IssueOverwriteKind.CourseAlreadyIssued,
+                    chipUid = uid,
+                )
+                _status.value = if (isRogaine(settings.value.sportKind)) {
+                    "Чип уже готов для формата $issued."
+                } else {
+                    "Чип уже готов для дистанции $issued."
+                }
+                return
+            }
+        }
+        try {
+            val chip = resolvedChipNumber(person.id, person.chipNumber)
+            _status.value = "Выдача № $id: очистка…"
+            val lastUser = SportiduinoParser.lastUserPage(pages)
+            val clearedAt = System.currentTimeMillis() / 1000
+            val plan = SportiduinoMemory.clearOnlyPlan(clearedAt, lastUser)
+            io.writeSportiduinoTestCourse(plan)
+            val next = pages.map { it.copyOf() }.toMutableList()
+            val need = (plan.maxOfOrNull { it.first } ?: 0) + 1
+            while (next.size < need) next += ByteArray(4)
+            for ((index, data) in plan) {
+                if (index >= next.size) continue
+                next[index] = data
+            }
+            sportiduinoPages = next
+            punchCount = 0
+            _chipLogicalId.value = chip
+            _status.value = "Выдача № $id: сохранение в протокол…"
+            repository.startList.upsertLocal(
+                id,
+                name,
+                course,
+                chipNumber = person.chipNumber.takeIf { it > 0 } ?: chip,
+            )
+            val teamNote = assignSavedPersonTeam(id)
+            repository.startList.markIssued(id, course, uid)
+            runCatching {
+                repository.recordChipIssue(
+                    logicalId = id,
+                    uid = uid,
+                    course = course,
+                    overwrite = replace,
+                )
+            }
+            runCatching { repository.publishProtocolSnapshot() }
+            val nextMate = nextUnissuedTeammate(id)
+            _query.value = ""
+            _sessionSummary.value = "№ $id · чип $chip · 0 отметок"
+            val issued = if (name.isBlank()) {
+                "№ $id · чип $chip. Чип очищен, выдан."
+            } else {
+                "$name № $id · чип $chip. Чип очищен, выдан."
+            }
+            val teamPart = teamNote?.let { " $it." } ?: ""
+            if (nextMate != null) {
+                _newNumber.value = nextMate.toString()
+                syncIssueNumber(nextMate.toString())
+                _status.value = "$issued$teamPart Далее № $nextMate."
+            } else {
+                _status.value = "$issued$teamPart"
+            }
+            signalSuccess()
+        } catch (e: Exception) {
+            forgetChip()
+            _status.value = e.message ?: "Не удалось очистить чип"
+            signalError()
+        }
+    }
+
     private suspend fun issueToChip(
         id: Int,
         name: String,
@@ -2749,8 +2987,13 @@ class ChipQueueViewModel(
     }
 
     private fun personFromChip(): StartPerson? {
-        val id = _chipLogicalId.value ?: return null
-        return people.value.find { it.id == id }
+        val chip = _chipLogicalId.value
+        if (chip != null) {
+            people.value.find { it.id == chip }?.let { return it }
+            people.value.find { resolvedChipNumber(it.id, it.chipNumber) == chip }?.let { return it }
+        }
+        val picked = _testPersonId.value ?: _selectedId.value
+        return picked?.let { id -> people.value.find { it.id == id } }
     }
 
     private fun applyTestCourseFromChip() {
@@ -2762,27 +3005,42 @@ class ChipQueueViewModel(
 
     private fun testsPrompt(): String {
         if (!_chipReady.value) {
-            return "Приложите чип — участник определится по номеру из протокола"
+            return if (sportiduino()) {
+                "Приложите чип Sportiduino. Участник определится по номеру чипа."
+            } else {
+                "Приложите чип — участник определится по номеру из протокола"
+            }
         }
         val id = _chipLogicalId.value
         if (id == null) {
             val station = _chipStationLabel.value
-            return if (station != null) {
-                "Служебный чип: $station. «Считать дамп» покажет полный лог."
-            } else {
-                "На чипе нет номера. Сначала выдайте чип на вкладке «Выдача»."
+            return when {
+                station != null ->
+                    "Служебный чип: $station. «Считать дамп» покажет полный лог."
+                sportiduinoChip -> {
+                    val person = personFromChip()
+                    if (person != null) {
+                        "№ ${person.id} · ${person.name}. На чипе нет номера — запишем ${resolvedChipNumber(person.id, person.chipNumber)} вместе с прохождением."
+                    } else {
+                        "На чипе нет номера. Выберите участника в списке — номер чипа запишется с прохождения."
+                    }
+                }
+                else -> "На чипе нет номера. Сначала выдайте чип на вкладке «Выдача»."
             }
         }
         val person = personFromChip()
-            ?: return "№ $id нет в стартовом протоколе."
+            ?: return "Чип $id нет в стартовом протоколе."
+        val chipNote = resolvedChipNumber(person.id, person.chipNumber).let { chip ->
+            if (chip != person.id) "чип $chip · " else ""
+        }
         if (isRogaine(settings.value.sportKind)) {
-            return "№ ${person.id} · ${person.name}. «Случайные КП» запишет прохождение, «Считать дамп» — полный лог."
+            return "№ ${person.id} · $chipNote${person.name}. «Случайные КП» запишет прохождение, «Считать дамп» — полный лог."
         }
         val course = _testCourse.value.trim().ifBlank { person.currentCourse }
         return if (course.isBlank()) {
-            "№ ${person.id} · ${person.name}. Выберите дистанцию."
+            "№ ${person.id} · $chipNote${person.name}. Выберите дистанцию."
         } else {
-            "№ ${person.id} · ${person.name}. «Правильное» / «Ошибочное» запишет прохождение, «Считать дамп» — полный лог."
+            "№ ${person.id} · $chipNote${person.name}. «Правильное» / «Ошибочное» запишет прохождение, «Считать дамп» — полный лог."
         }
     }
 
@@ -2808,12 +3066,18 @@ class ChipQueueViewModel(
             _busy.value = true
             try {
                 _status.value = "Читаю полный дамп…"
-                val (uid, blocks) = io.readAllBlocks()
-                val log = ChipCellLog.fromRaw(uid, blocks, blocks.size)
+                val log = if (sportiduinoChip) {
+                    val (uid, pages) = io.readAllSportiduinoPages()
+                    sportiduinoPages = pages
+                    ChipCellLog.fromSportiduino(uid, pages)
+                } else {
+                    val (uid, blocks) = io.readAllBlocks()
+                    ChipCellLog.fromRaw(uid, blocks, blocks.size)
+                }
                 _chipMemoryLog.value = log
                 pointerEnd = log.pointerEnd
                 chipBlockCount = log.blockCount
-                val file = repository.event.saveChipLog(log.format(), log.logicalId, uid)
+                val file = repository.event.saveChipLog(log.format(), log.logicalId, log.uid)
                 val kind = log.kindLine?.let { "$it. " }.orEmpty()
                 _status.value = if (log.hint != null) {
                     "${kind}Внимание: ${log.hint}. Полный лог: ${file.name}."
@@ -3003,6 +3267,8 @@ class ChipQueueViewModel(
         _chipLogicalId.value = null
         blockOrder = null
         pointerEnd = null
+        sportiduinoChip = false
+        sportiduinoPages = null
         _sessionSummary.value = null
     }
 

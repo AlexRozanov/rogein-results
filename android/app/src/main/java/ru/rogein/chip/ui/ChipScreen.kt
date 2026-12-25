@@ -110,6 +110,7 @@ import ru.rogein.chip.parse.field.FieldSyncRole
 import ru.rogein.chip.parse.isRogaine
 import ru.rogein.chip.parse.isSfrPunching
 import ru.rogein.chip.parse.isSportiduinoPunching
+import ru.rogein.chip.parse.resolvedChipNumber
 import ru.rogein.chip.parse.punchingSystemLabel
 import ru.rogein.chip.parse.nextAfterMaxLogicalId
 import ru.rogein.chip.parse.nextFreeTeamId
@@ -179,6 +180,7 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
     val newTeamWith by viewModel.newTeamWith.collectAsStateWithLifecycle()
     val extraCourse by viewModel.extraCourse.collectAsStateWithLifecycle()
     val testCourse by viewModel.testCourse.collectAsStateWithLifecycle()
+    val testPersonId by viewModel.testPersonId.collectAsStateWithLifecycle()
     val chipReady by viewModel.chipReady.collectAsStateWithLifecycle()
     val chipLogicalId by viewModel.chipLogicalId.collectAsStateWithLifecycle()
     val chipStationLabel by viewModel.chipStationLabel.collectAsStateWithLifecycle()
@@ -316,6 +318,7 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                     extraCourse = extraCourse,
                     fillOpen = issueFillPrompt != null,
                     testCourse = testCourse,
+                    testPersonId = testPersonId,
                     chipReady = chipReady,
                     chipLogicalId = chipLogicalId,
                     people = people,
@@ -964,6 +967,7 @@ private fun ChipSection(
     extraCourse: String,
     fillOpen: Boolean,
     testCourse: String,
+    testPersonId: Int?,
     chipReady: Boolean,
     chipLogicalId: Int?,
     people: List<StartPerson>,
@@ -1085,6 +1089,7 @@ private fun ChipSection(
             TestsPanel(
                 people = people,
                 chipLogicalId = chipLogicalId,
+                testPersonId = testPersonId,
                 courses = courses,
                 testCourse = testCourse,
                 chipReady = chipReady,
@@ -1092,9 +1097,11 @@ private fun ChipSection(
                 sportKind = sportKind,
                 startCp = startCp,
                 finishCp = finishCp,
+                punchingSystem = punchingSystem,
                 chipLog = chipLog,
                 chipStationLabel = chipStationLabel,
                 onTestCourse = viewModel::onTestCourse,
+                onTestPerson = viewModel::onTestPerson,
                 onCorrect = viewModel::writeCorrectCourse,
                 onWrong = viewModel::writeWrongCourse,
                 onRandomRogaine = viewModel::writeRandomRogaineCourse,
@@ -1288,59 +1295,18 @@ private fun IssuePanel(
         val shown = people
         if (!frost) {
             if (sportiduino) {
-                Row(
+                Text(
+                    "Приложите чип. Очистим отметки. Номер на чипе не меняем.",
+                    color = Color(0xFF5C5C5C),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQuery,
+                    singleLine = true,
+                    label = { Text("Фамилия") },
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = newNumber,
-                        onValueChange = onNewNumber,
-                        singleLine = true,
-                        label = { Text("Старт") },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Next,
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(numberFocus),
-                    )
-                    OutlinedTextField(
-                        value = newChipNumber,
-                        onValueChange = onNewChipNumber,
-                        singleLine = true,
-                        label = { Text("Номер чипа") },
-                        placeholder = { Text("как старт") },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Done,
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { keyboard?.hide() }),
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(
-                        onClick = { nextAfterMaxId?.let { onNewNumber(it.toString()) } },
-                        enabled = nextAfterMaxId != null,
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "Номер после самого большого")
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = onQuery,
-                        singleLine = true,
-                        label = { Text("Фамилия") },
-                        modifier = Modifier.weight(1f),
-                    )
-                    Button(onClick = onSaveSportiduinoIssue) { Text("Записать") }
-                }
+                )
             } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1478,15 +1444,20 @@ private fun IssuePersonEditor(
             Button(
                 onClick = onSaveSportiduinoIssue,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Записать") }
+            ) { Text("Сохранить в протоколе") }
+            Text(
+                "Это номер в протоколе, не запись на чип. Чип очищается, когда его приложат.",
+                color = Color(0xFF5C5C5C),
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
         if (selected == null) {
             Text(
                 if (sportiduino) {
                     if (rogaine) {
-                        "Укажите номер чипа и нажмите «Записать». ФИО и формат можно указать сейчас или позже."
+                        "Приложите чип — очистим отметки, если номер чипа уже есть в протоколе. ФИО и формат можно указать сейчас или позже."
                     } else {
-                        "Укажите номер чипа и нажмите «Записать». ФИО и дистанцию можно указать сейчас или позже."
+                        "Приложите чип — очистим отметки, если номер чипа уже есть в протоколе. ФИО и дистанцию можно указать сейчас или позже."
                     }
                 } else if (rogaine) {
                     "Приложите чип — номер запишется, участник появится в протоколе. ФИО и формат можно указать сейчас или позже."
@@ -1907,6 +1878,7 @@ private fun stationWriteConfirmText(
 private fun TestsPanel(
     people: List<StartPerson>,
     chipLogicalId: Int?,
+    testPersonId: Int?,
     courses: List<StartCourse>,
     testCourse: String,
     chipReady: Boolean,
@@ -1914,9 +1886,11 @@ private fun TestsPanel(
     sportKind: String,
     startCp: Int = CP_START,
     finishCp: Int = CP_FINISH,
+    punchingSystem: String,
     chipLog: ChipMemoryLog?,
     chipStationLabel: String? = null,
     onTestCourse: (String) -> Unit,
+    onTestPerson: (Int) -> Unit,
     onCorrect: () -> Unit,
     onWrong: () -> Unit,
     onRandomRogaine: () -> Unit,
@@ -1925,19 +1899,28 @@ private fun TestsPanel(
     modifier: Modifier = Modifier,
 ) {
     val rogaine = isRogaine(sportKind)
+    val sportiduino = isSportiduinoPunching(punchingSystem)
     val person = people.find { it.id == chipLogicalId }
+        ?: people.find { chipLogicalId != null && resolvedChipNumber(it.id, it.chipNumber) == chipLogicalId }
+        ?: people.find { it.id == testPersonId }
     val courseNames = courses.map { it.name }
     val currentCourse = courses.find { it.name.equals(testCourse, ignoreCase = true) }
     val currentControls = currentCourse?.controls.orEmpty()
         .filter { it != startCp && it != finishCp }
     val controlsLabel = if (currentCourse != null && currentControls.isNotEmpty()) {
-        TestCoursePlan.formatControlsLabel(currentCourse.controls, currentCourse.randomOrder)
+        TestCoursePlan.formatControlsLabel(
+            currentCourse.controls,
+            currentCourse.randomOrder,
+            startCp = startCp,
+            finishCp = finishCp,
+        )
     } else {
         ""
     }
     val canWriteOrient = chipReady && person != null && testCourse.isNotBlank() && currentControls.isNotEmpty() && !busy
     val canWriteRogaine = chipReady && person != null && !busy
     val canDump = chipReady && !busy
+    val needPersonPick = sportiduino && chipReady && chipLogicalId == null && chipStationLabel == null && people.isNotEmpty()
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1945,9 +1928,36 @@ private fun TestsPanel(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (needPersonPick) {
+            Text("Участник", color = Color(0xFF5C5C5C), style = MaterialTheme.typography.labelSmall)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+            ) {
+                people.forEach { item ->
+                    val chip = resolvedChipNumber(item.id, item.chipNumber)
+                    FilterChip(
+                        selected = item.id == testPersonId,
+                        onClick = { onTestPerson(item.id) },
+                        label = {
+                            Text(
+                                if (chip != item.id) "${item.id} · чип $chip" else item.id.toString(),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        },
+                    )
+                }
+            }
+        }
         when {
             !chipReady -> Text(
-                "Приложите чип. Участник определится по логическому номеру из стартового протокола. Служебный чип тоже можно дампить.",
+                if (sportiduino) {
+                    "Приложите чип Sportiduino. Участник определится по номеру чипа. Если номера нет — выберите человека, номер запишется вместе с прохождением."
+                } else {
+                    "Приложите чип. Участник определится по логическому номеру из стартового протокола. Служебный чип тоже можно дампить."
+                },
                 color = Color(0xFF5C5C5C),
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -1956,13 +1966,19 @@ private fun TestsPanel(
                 color = Color(0xFF5C5C5C),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            chipLogicalId == null -> Text(
+            needPersonPick && person == null -> Text(
+                "На чипе нет номера. Выберите участника — номер чипа из протокола запишется вместе с прохождением.",
+                color = Color(0xFF8B3A3A),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            chipLogicalId == null && !sportiduino -> Text(
                 "На чипе нет номера. Сначала выдайте чип на вкладке «Выдача».",
                 color = Color(0xFF8B3A3A),
                 style = MaterialTheme.typography.bodyMedium,
             )
             person == null -> Text(
-                "№ $chipLogicalId нет в стартовом протоколе.",
+                if (chipLogicalId != null) "Чип $chipLogicalId нет в стартовом протоколе."
+                else "Выберите участника в списке ниже.",
                 color = Color(0xFF8B3A3A),
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -1985,7 +2001,13 @@ private fun TestsPanel(
                 }
             }
             else -> {
-                Text("${person.id} · ${person.displayName}", style = MaterialTheme.typography.titleMedium)
+                val chip = resolvedChipNumber(person.id, person.chipNumber)
+                val title = if (chip != person.id) {
+                    "${person.id} · чип $chip · ${person.displayName}"
+                } else {
+                    "${person.id} · ${person.displayName}"
+                }
+                Text(title, style = MaterialTheme.typography.titleMedium)
                 val names = person.courses.ifEmpty { courseNames }
                     .ifEmpty { listOfNotNull(testCourse.takeIf { it.isNotBlank() }) }
                 val extra = courseNames.filter { name -> names.none { it.equals(name, true) } }
@@ -2043,7 +2065,7 @@ private fun ChipDumpSection(
 ) {
     Text("Полный лог чипа", style = MaterialTheme.typography.titleSmall)
     Text(
-        "Полный дамп читается только по кнопке «Считать дамп». Финиш по-прежнему читает только до указателя.",
+        "Полный дамп читается только по кнопке «Считать дамп».",
         color = Color(0xFF5C5C5C),
         style = MaterialTheme.typography.bodySmall,
     )
@@ -2164,33 +2186,13 @@ private fun FrostIssueEntry(
     onSearch: () -> Unit,
     onCloseSearch: () -> Unit,
 ) {
-    val padWritesChip = sportiduino && frostChipPad
-    val activeValue = if (padWritesChip) newChipNumber else newNumber
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     if (sportiduino) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FrostFieldPad(
-                label = "Старт",
-                value = newNumber,
-                selected = !frostChipPad,
-                onClick = { onFrostChipPad(false) },
-                modifier = Modifier.weight(1f),
-            )
-            FrostFieldPad(
-                label = "Чип",
-                value = newChipNumber,
-                selected = frostChipPad,
-                onClick = { onFrostChipPad(true) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Button(
-            onClick = onSaveSportiduinoIssue,
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Записать") }
+        Text(
+            "Приложите чип. Очистим отметки. Номер на чипе не меняем.",
+            color = Color(0xFF5C5C5C),
+            style = MaterialTheme.typography.bodySmall,
+        )
     } else {
     Text(
         text = newNumber.ifBlank { "Номер" },
@@ -2199,6 +2201,8 @@ private fun FrostIssueEntry(
         fontFamily = FontFamily.Monospace,
     )
     }
+    if (!sportiduino) {
+    val activeValue = newNumber
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val current = ((maxWidth - 16.dp) / 3 + 56.dp) / 2
         val fitted = (maxWidth - 24.dp) / 4
@@ -2247,6 +2251,7 @@ private fun FrostIssueEntry(
                 }
             }
         }
+    }
     }
     if (searchOpen) {
         OutlinedTextField(
@@ -2329,7 +2334,7 @@ private fun frostEmptyText(searching: Boolean, number: String, sportiduino: Bool
     if (searching) return "Никого не найдено"
     if (number.isNotEmpty()) {
         return if (sportiduino) {
-            "Такого номера нет. Нажмите «Записать» — участник появится в протоколе."
+            "Приложите чип. Если номера чипа нет в протоколе — ошибка."
         } else {
             "Такого номера нет. Приложите чип — участник появится в протоколе."
         }

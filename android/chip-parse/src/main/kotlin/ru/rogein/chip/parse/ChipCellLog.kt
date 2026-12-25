@@ -17,13 +17,14 @@ data class ChipMemoryLog(
     val cells: List<ChipCellLine>,
     val warnings: List<String>,
     val stationRole: StationRole? = null,
+    val systemLabel: String? = null,
 ) {
     val hint: String? get() = warnings.takeIf { it.isNotEmpty() }?.joinToString("; ")
     val isService: Boolean get() = stationRole != null
     val kindLine: String?
         get() = stationRole?.let {
             "Служебный чип: ${SfrChipParser.stationCommandLabel(it)}"
-        }
+        } ?: systemLabel
 
     fun fileName(): String {
         val who = when {
@@ -39,6 +40,9 @@ data class ChipMemoryLog(
         if (stationRole != null) {
             appendLine("тип=служебный")
             appendLine("роль=${SfrChipParser.stationCommandLabel(stationRole)}")
+        }
+        if (systemLabel != null) {
+            appendLine("система=sportiduino")
         }
         appendLine("номер=${logicalId ?: "—"}")
         appendLine("очистка=${clearedAt ?: "—"}")
@@ -101,6 +105,70 @@ object ChipCellLog {
         val blocks = hexToBlocks(rawHex) ?: return null
         if (blocks.size < MIN_BLOCK_COUNT) return null
         return fromRaw(uid, blocks, declaredBlockCount ?: blocks.size)
+    }
+
+    fun fromSportiduino(uid: String, pages: List<ByteArray>): ChipMemoryLog {
+        val dump = SportiduinoParser.parse(uid, pages)
+        val zone = SPORTIDUINO_ZONE
+        val cleared = dump.clearedAtEpochSecond?.let { epoch ->
+            java.time.Instant.ofEpochSecond(epoch).atZone(zone).toLocalDateTime().toString()
+        }
+        val punchesByPage = HashMap<Int, SportiduinoPunch>()
+        dump.punches.forEachIndexed { index, punch ->
+            punchesByPage[SPORTIDUINO_PAGE_START + index] = punch
+        }
+        val cells = pages.mapIndexed { index, page ->
+            val hex = page.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+            ChipCellLine(
+                index = index,
+                hex = hex,
+                label = sportiduinoLabel(index, page, dump, punchesByPage, zone),
+                afterPointer = false,
+            )
+        }
+        val warnings = ArrayList<String>()
+        if (dump.master) warnings += "мастер-чип"
+        if (!dump.complete) warnings += "чтение не дошло до пустой страницы"
+        return ChipMemoryLog(
+            uid = uid,
+            logicalId = dump.chipNumber,
+            clearedAt = cleared,
+            pointerEnd = null,
+            blockCount = pages.size,
+            blockOrder = BlockOrder.Hid,
+            cells = cells,
+            warnings = warnings,
+            systemLabel = if (dump.master) "Мастер-чип Sportiduino" else "Чип Sportiduino",
+        )
+    }
+
+    private fun sportiduinoLabel(
+        index: Int,
+        page: ByteArray,
+        dump: SportiduinoDump,
+        punchesByPage: Map<Int, SportiduinoPunch>,
+        zone: java.time.ZoneId,
+    ): String {
+        if (page.all { it == 0.toByte() } && index >= SPORTIDUINO_PAGE_START) return "пусто"
+        return when (index) {
+            0, 1 -> "UID"
+            2 -> "служебный NTAG"
+            SPORTIDUINO_PAGE_CC -> "Capability Container"
+            SPORTIDUINO_PAGE_INIT -> if (dump.master) {
+                "мастер-чип"
+            } else {
+                dump.chipNumber?.let { "номер чипа $it" } ?: "номер чипа не задан"
+            }
+            SPORTIDUINO_PAGE_INIT_TIME -> dump.clearedAtEpochSecond?.let { epoch ->
+                val local = java.time.Instant.ofEpochSecond(epoch).atZone(zone)
+                "очистка ${local.toLocalDateTime()}"
+            } ?: "очистка не задана"
+            6, 7 -> "резерв"
+            else -> punchesByPage[index]?.let { punch ->
+                val clock = punch.toPunch(zone).time
+                "КП ${punch.cp} $clock"
+            } ?: "страница $index"
+        }
     }
 
     fun hintFromRawHex(rawHex: String): String? = fromRawHex("", rawHex)?.hint

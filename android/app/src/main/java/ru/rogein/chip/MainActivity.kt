@@ -246,14 +246,40 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            override fun writeSportiduinoTestCourse(pages: List<Pair<Int, ByteArray>>) {
+                val tag = sessionTag ?: error("Чип убран")
+                try {
+                    synchronized(nfcLock) {
+                        ntagReader.writePages(tag, pages) { done, total ->
+                            runOnUiThread { viewModel.reportProgress("Запись $done/$total") }
+                        }
+                    }
+                } catch (e: Exception) {
+                    dropChip()
+                    throw e
+                }
+            }
+
             override fun readAllBlocks(): Pair<String, List<ByteArray>> {
                 val tag = sessionTag ?: error("Чип убран")
                 return try {
                     synchronized(nfcLock) {
                         if (MifareUltralight.get(tag) != null && NfcV.get(tag) == null) {
-                            error("Полный дамп пока только для чипа SFR")
+                            error("Это чип Sportiduino. Нажмите «Считать дамп» ещё раз, не убирая чип.")
                         }
                         formatUid(tag.id) to reader.readAllBlocks(tag)
+                    }
+                } catch (e: Exception) {
+                    dropChip()
+                    throw e
+                }
+            }
+
+            override fun readAllSportiduinoPages(): Pair<String, List<ByteArray>> {
+                val tag = sessionTag ?: error("Чип убран")
+                return try {
+                    synchronized(nfcLock) {
+                        formatUid(tag.id) to ntagReader.readAll(tag).pages
                     }
                 } catch (e: Exception) {
                     dropChip()
