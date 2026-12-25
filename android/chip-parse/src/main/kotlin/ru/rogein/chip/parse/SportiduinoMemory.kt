@@ -164,6 +164,19 @@ object SportiduinoMemory {
     }
 
     /**
+     * Чип участника из пустого или мастер-чипа: номер на странице 4, Unix на 5,
+     * отметки с 6-й обнуляются.
+     */
+    fun participantNumberPlan(
+        chipNumber: Int,
+        clearedAt: Long,
+        lastUserPage: Int,
+        firmware: Int = SPORTIDUINO_FW_PROTO_VERSION,
+    ): List<Pair<Int, ByteArray>> =
+        listOf(SPORTIDUINO_PAGE_INIT to initPage(chipNumber, firmware)) +
+            clearOnlyPlan(clearedAt, lastUserPage)
+
+    /**
      * Очистка как станция 249: время на странице 5, отметки с страницы 6 обнуляются.
      * Страницу 4 с номером чипа не трогаем никогда.
      */

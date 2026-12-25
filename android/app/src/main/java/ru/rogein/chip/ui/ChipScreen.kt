@@ -165,6 +165,7 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
     val courseCheckName by viewModel.courseCheckName.collectAsStateWithLifecycle()
     val courseCheckReport by viewModel.courseCheckReport.collectAsStateWithLifecycle()
     val stationControlNumber by viewModel.stationControlNumber.collectAsStateWithLifecycle()
+    val stationChipNumber by viewModel.stationChipNumber.collectAsStateWithLifecycle()
     val stationControlAutoIncrement by viewModel.stationControlAutoIncrement.collectAsStateWithLifecycle()
     val stationActiveSpeed by viewModel.stationActiveSpeed.collectAsStateWithLifecycle()
     val query by viewModel.query.collectAsStateWithLifecycle()
@@ -327,11 +328,13 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
                     stationProgram = stationProgram,
                     stationInspect = stationInspect,
                     stationControlNumber = stationControlNumber,
+                    stationChipNumber = stationChipNumber,
                     stationControlAutoIncrement = stationControlAutoIncrement,
                     onStationControlAutoIncrement = viewModel::setStationControlAutoIncrement,
                     stationActiveSpeed = stationActiveSpeed,
                     onStationProgram = viewModel::setStationProgram,
                     onStationControlNumber = viewModel::onStationControlNumber,
+                    onStationChipNumber = viewModel::onStationChipNumber,
                     onStationActiveSpeed = viewModel::setStationActiveSpeed,
                     onDeleteQueued = viewModel::deleteQueued,
                     liveReady = EventStore.liveReady(settings),
@@ -633,9 +636,25 @@ fun ChipScreen(viewModel: ChipQueueViewModel, csvPicker: CsvPicker, csvShare: Cs
     if (section == AppSection.Chip) stationWritePrompt?.let { prompt ->
         AlertDialog(
             onDismissRequest = viewModel::cancelStationWrite,
-            title = { Text("Записать станцию?") },
+            title = {
+                Text(
+                    if (prompt.program == StationProgram.ChipNumber) {
+                        "Записать номер чипа?"
+                    } else {
+                        "Записать станцию?"
+                    },
+                )
+            },
             text = {
-                Text(stationWriteConfirmText(prompt.program, prompt.controlNumber, prompt.activeSpeed))
+                Text(
+                    stationWriteConfirmText(
+                        prompt.program,
+                        prompt.controlNumber,
+                        prompt.activeSpeed,
+                        chipNumber = prompt.chipNumber,
+                        fromMaster = prompt.fromMaster,
+                    ),
+                )
             },
             confirmButton = {
                 TextButton(onClick = viewModel::confirmStationWrite) {
@@ -976,11 +995,13 @@ private fun ChipSection(
     stationProgram: StationProgram,
     stationInspect: String?,
     stationControlNumber: String,
+    stationChipNumber: String,
     stationControlAutoIncrement: Boolean,
     onStationControlAutoIncrement: (Boolean) -> Unit,
     stationActiveSpeed: StationActiveSpeed,
     onStationProgram: (StationProgram) -> Unit,
     onStationControlNumber: (String) -> Unit,
+    onStationChipNumber: (String) -> Unit,
     onStationActiveSpeed: (StationActiveSpeed) -> Unit,
     onDeleteQueued: (String) -> Unit,
     liveReady: Boolean,
@@ -1077,12 +1098,14 @@ private fun ChipSection(
                 program = stationProgram,
                 inspect = stationInspect,
                 controlNumber = stationControlNumber,
+                chipNumber = stationChipNumber,
                 autoIncrement = stationControlAutoIncrement,
                 onAutoIncrement = onStationControlAutoIncrement,
                 activeSpeed = stationActiveSpeed,
                 punchingSystem = punchingSystem,
                 onProgram = onStationProgram,
                 onControlNumber = onStationControlNumber,
+                onChipNumber = onStationChipNumber,
                 onActiveSpeed = onStationActiveSpeed,
                 modifier = Modifier.weight(1f),
             )
@@ -1595,12 +1618,14 @@ private fun StationPanel(
     program: StationProgram,
     inspect: String?,
     controlNumber: String,
+    chipNumber: String = "",
     autoIncrement: Boolean,
     onAutoIncrement: (Boolean) -> Unit,
     activeSpeed: StationActiveSpeed,
     punchingSystem: String = "sfr",
     onProgram: (StationProgram) -> Unit,
     onControlNumber: (String) -> Unit,
+    onChipNumber: (String) -> Unit = {},
     onActiveSpeed: (StationActiveSpeed) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1613,12 +1638,15 @@ private fun StationPanel(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            if (program == StationProgram.Inspect) {
-                "Чтение без записи. Приложите чип — появится режим, который уже записан."
-            } else if (sportiduino) {
-                "Мастер-чип для станции Sportiduino. Номер участника на чипе будет затёрт — берите запасной."
-            } else {
-                "Программа для полевой станции. Чип после записи нельзя использовать как чип участника."
+            when {
+                program == StationProgram.Inspect ->
+                    "Чтение без записи. Приложите чип — появится режим, который уже записан."
+                program == StationProgram.ChipNumber ->
+                    "Запишем номер на пустой чип или вместо мастер-чипа. Если номер уже есть — не меняем."
+                sportiduino ->
+                    "Мастер-чип для станции Sportiduino. Номер участника на чипе будет затёрт — берите запасной."
+                else ->
+                    "Программа для полевой станции. Чип после записи нельзя использовать как чип участника."
             },
             color = if (program == StationProgram.Inspect) Color(0xFF5C5C5C) else Color(0xFF8B3A3A),
             style = MaterialTheme.typography.bodyMedium,
@@ -1675,7 +1703,7 @@ private fun StationPanel(
         StationChoiceGroup(
             title = if (sportiduino) "Часы и чип" else "Режим",
             items = if (sportiduino) {
-                listOf(StationProgram.Time, StationProgram.Inspect)
+                listOf(StationProgram.Time, StationProgram.ChipNumber, StationProgram.Inspect)
             } else {
                 listOf(
                     StationProgram.Active,
@@ -1688,6 +1716,16 @@ private fun StationPanel(
             sportiduino = sportiduino,
             onProgram = onProgram,
         )
+        if (program == StationProgram.ChipNumber) {
+            OutlinedTextField(
+                value = chipNumber,
+                onValueChange = onChipNumber,
+                singleLine = true,
+                label = { Text("Номер чипа (1…65535)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         if (program == StationProgram.Active) {
             StationActiveSpeedBox(
                 speed = activeSpeed,
@@ -1786,6 +1824,7 @@ private fun stationProgramTitle(item: StationProgram, sportiduino: Boolean = fal
     StationProgram.Clear -> "Очистка"
     StationProgram.Check -> "Проверка"
     StationProgram.Time -> "Время"
+    StationProgram.ChipNumber -> "Номер чипа"
     StationProgram.Active -> "Активный режим"
     StationProgram.Passive -> "Пассивный режим"
     StationProgram.Battery -> "Проверка батареи"
@@ -1807,6 +1846,8 @@ private fun stationProgramHint(program: StationProgram, sportiduino: Boolean = f
         }
     StationProgram.Time ->
         "Приложите запасной чип. Запишется время +3 с и пойдёт отсчёт — по нулю приложите этот чип к станции."
+    StationProgram.ChipNumber ->
+        "Укажите номер 1…65535 и приложите чип. Запишем, только если номер пустой или это мастер-чип. Нужно подтверждение. Отметки очистятся."
     StationProgram.Active ->
         "Станция будет постоянно искать чип, без нажатия кнопки. Выше скорость — быстрее отметка, меньше время работы батареи. Карта многоразовая."
     StationProgram.Passive ->
@@ -1883,8 +1924,18 @@ private fun stationWriteConfirmText(
     program: StationProgram,
     controlNumber: Int?,
     activeSpeed: StationActiveSpeed = StationActiveSpeed.DEFAULT,
+    chipNumber: Int? = null,
+    fromMaster: Boolean = false,
 ): String {
     if (program == StationProgram.Inspect) return "Чип не изменится."
+    if (program == StationProgram.ChipNumber) {
+        val n = chipNumber ?: "—"
+        return if (fromMaster) {
+            "Это мастер-чип. Записать номер $n?\nМастер будет стёрт, чип станет чипом участника, отметки очистятся."
+        } else {
+            "На чипе нет номера. Записать номер $n?\nОтметки очистятся."
+        }
+    }
     val body = when (program) {
         StationProgram.Control ->
             "На чип сразу запишется программа КП ${controlNumber ?: "—"} и время +3 с.\nПойдёт отсчёт — по нулю приложите чип к станции."
@@ -1894,6 +1945,8 @@ private fun stationWriteConfirmText(
             "На чип запишется мастер станции проверки 248."
         StationProgram.Time ->
             "На чип запишется мастер времени +3 с.\nПойдёт отсчёт — по нулю приложите чип к станции."
+        StationProgram.ChipNumber ->
+            "На чип запишется номер участника."
         StationProgram.Inspect ->
             "Чип не изменится."
         StationProgram.Active ->

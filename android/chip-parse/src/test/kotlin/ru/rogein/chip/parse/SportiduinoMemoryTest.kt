@@ -88,6 +88,28 @@ class SportiduinoMemoryTest {
     }
 
     @Test
+    fun participantNumberPlanTurnsMasterIntoAthlete() {
+        val pages = MutableList(SPORTIDUINO_NTAG213_LAST_PAGE + 1) { ByteArray(4) }
+        pages[SPORTIDUINO_PAGE_CC] = byteArrayOf(0xE1.toByte(), 0x10, 0x12, 0x00)
+        for ((index, data) in SportiduinoMemory.masterNumberPlan(SPORTIDUINO_CP_START)) {
+            pages[index] = data
+        }
+        assertTrue(SportiduinoParser.isMaster(pages))
+        val plan = SportiduinoMemory.participantNumberPlan(
+            chipNumber = 18428,
+            clearedAt = 1_791_650_000L,
+            lastUserPage = SPORTIDUINO_NTAG213_LAST_PAGE,
+        )
+        for ((index, data) in plan) pages[index] = data
+        val dump = SportiduinoParser.parse("uid", pages)
+        assertEquals(false, dump.master)
+        assertEquals(18428, dump.chipNumber)
+        assertEquals(1_791_650_000L, dump.clearedAtEpochSecond)
+        assertTrue(dump.punches.isEmpty())
+        assertEquals("Чип участника 18428", SportiduinoMemory.describeMasterChip(pages))
+    }
+
+    @Test
     fun initPageIsBigEndianAndNotMaster() {
         assertArrayEquals(
             byteArrayOf(0x47, 0xFC.toByte(), 0x00, 0x08),
